@@ -419,5 +419,5 @@ def boss_hp_multiplier_for_appearance(appearance: int) -> float:
 # ===========================================================================
 # Padrão de jogo: começa sem recursos. Para testar, suba estes dois valores
 # temporariamente e volte para 0 antes de fechar o balance.
-STARTING_FRAGMENTS = 0
+STARTING_FRAGMENTS = 10000
 STARTING_ESSENCES = 0

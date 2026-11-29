@@ -11,11 +11,13 @@ Aqui ficam só os retângulos; a mecânica está em core/tutorial_phase.py.
 COMO CALIBRAR
 Rode a fase, aperte F1 e o jogo desenha, por cima do fundo:
   - a área caminhável (verde): o retângulo onde o personagem pode pisar;
+  - obstáculos retangulares (verde) e CIRCULARES (ciano);
   - a porta de IDA (amarelo): encostar nela avança a cena;
   - a porta de VOLTA (ciano): encostar nela retorna à cena anterior;
-  - a zona final (vermelho): só existe no ônibus, e encerra a fase;
-  - as SOBREPOSIÇÕES (magenta): telhado, copa de árvore e afins.
-Mexa nos números até os retângulos coincidirem com o chão e as portas da arte.
+  - as SOBREPOSIÇÕES (magenta): telhado, copa, ônibus parado;
+  - a CINEMÁTICA final (magenta): a área do ônibus em movimento.
+Um ponto cheio no centro de cada porta marca onde o personagem NASCE ao chegar
+por ela.
 
 UNIDADES
 Tudo em coordenadas LÓGICAS (1280x720), as mesmas do resto do jogo. Com
@@ -26,104 +28,108 @@ sobre a margem preta.
 O caso do quarto: a arte é 156x156, vira 720x720 e ocupa x de 280 a 1000.
 
 --------------------------------------------------------------------------
-DUAS PORTAS POR CENA: IDA E VOLTA
+CINCO CENAS, E A ÚLTIMA NÃO É UMA SALA
 --------------------------------------------------------------------------
-A fase não é um trilho de mão única. Cada cena a partir do CORREDOR tem DUAS
-portas:
-
-    porta de IDA   -> avança para a cena seguinte (amarelo no F1)
-    porta de VOLTA -> retorna à cena anterior (ciano no F1)
-
-O QUARTO NÃO TEM PORTA DE VOLTA, e isso é proposital: é a primeira cena da
-história, não existe nada atrás dele. Voltar dali levaria ao nada ou a um menu,
-e a fase é justamente sem menu.
-
-ORDEM IMPORTA: a porta de IDA é SEMPRE A PRIMEIRA da tupla "doors". O código
-usa doors[0] para montar a dica do rodapé ("Siga em frente para..."), então
-inverter a ordem faria a dica apontar para trás.
-
-ONDE A PORTA DE VOLTA FICA
-Idealmente centrada no `spawn` da própria cena — o ponto onde o personagem
-aparece quando chega. Nem todas estão: a do corredor, por exemplo, foi movida
-para a borda direita (x 1130) porque é ali que existe a soleira na arte.
-
-Para a porta não disparar no instante da chegada, existe a TRAVA DE ENTRADA em
-core/tutorial_phase.py: ao trocar de cena, todas as saídas ficam inertes até o
-personagem SAIR de todos os retângulos. Sem a trava, nascer dentro da porta
-significaria voltar na hora, em pingue-pongue infinito.
-
-O `spawn` de cada porta de VOLTA aponta para um ponto LIVRE e FORA das portas
-da cena de destino — assim voltar parece atravessar a mesma porta ao contrário,
-sem reentrar nela e sem cair dentro de um obstáculo.
-
---------------------------------------------------------------------------
-SOBREPOSIÇÕES (OVERLAYS): ARTE QUE FICA POR CIMA DO PERSONAGEM
---------------------------------------------------------------------------
-Telhado e copa de árvore existem para o Caleb passar POR TRÁS. Por isso não são
-fundo nem obstáculo: são uma camada desenhada DEPOIS do personagem.
-
-CADA SOBREPOSIÇÃO TEM
-  images   nomes de arquivo candidatos, em ordem de preferência
-  topleft  canto superior esquerdo na tela (padrão (0, 0))
-  center   alternativa a topleft: centro na tela
-  scale    MULTIPLICADOR sobre o fator do FUNDO da cena (padrão
-           settings.TUTORIAL_OVERLAY_SCALE = 1.0 = proporção da arte).
-           Use 0.5 para metade, 1.5 para uma vez e meia.
-  size     (largura, altura) explícitos. SÓ use se quiser forçar o tamanho;
-           distorce a arte se a proporção não bater.
-
-O fator vem do FUNDO de propósito: cada cena tem o seu (720 / altura nativa da
-arte), então a sobreposição nasce sempre na mesma proporção do cenário em que
-está apoiada. Um fator absoluto copiado de outra cena amplia demais e o telhado
-cobre a tela — foi exatamente o que aconteceu quando o valor era fixo em 4.615.
-
-Nenhuma sobreposição bloqueia passagem — são puramente visuais. A árvore da rua,
-por exemplo, tem a copa por cima e a colisão do tronco em `obstacles`.
-
---------------------------------------------------------------------------
-OBSTÁCULOS CIRCULARES (circles)
---------------------------------------------------------------------------
-`obstacles` são RETÂNGULOS; `circles` são CÍRCULOS, no formato
-(centro_x, centro_y, RAIO) — raio, não diâmetro. Um tronco de 60 px de largura
-tem raio 30.
-
-A escolha é pela ARTE. Um tronco redondo dentro de uma caixa bloqueia os quatro
-cantos vazios e o personagem para no ar; com círculo, ele encosta onde o desenho
-termina. O corpo do Caleb também é um círculo (settings.TUTORIAL_PLAYER_RADIUS),
-e a colisão entre dois círculos é a SOMA dos raios.
-
-Nas cenas abaixo `circles` está vazio. Para converter um obstáculo, meça o
-diâmetro na arte com o F1 ligado, divida por 2, ponha a tupla em `circles` e
-APAGUE o retângulo correspondente de `obstacles` — deixar os dois bloqueia em
-dobro.
-
-AS SEIS CENAS, NA ORDEM
     0. quarto     -> ida: corredor
     1. corredor   -> ida: escada    | volta: quarto
     2. escada     -> ida: cozinha   | volta: corredor
     3. cozinha    -> ida: rua       | volta: escada
-    4. rua        -> ida: ônibus    | volta: cozinha | telhado + copa
-    5. ônibus     -> volta: rua     | SEM ida: a zona final encerra a fase
+    4. rua        -> ida: CINEMÁTICA do ônibus | volta: cozinha
+
+A antiga cena "ônibus" deixou de existir. Subir no ônibus não troca de sala:
+entra na cinemática, o ônibus parte, e a fase termina.
+
+POR QUE A CINEMÁTICA FICA NA RUA, E NÃO NUMA QUINTA CENA SEPARADA
+A animação do ônibus partindo acontece NO MESMO CENÁRIO onde ele estava
+estacionado. Uma cena separada precisaria repetir o fundo da rua e o telhado, e
+as duas cópias sairiam de sincronia na primeira vez que você ajustasse uma. Como
+dado da rua, a cinemática herda o fundo, a escala e as sobreposições de graça.
+
+--------------------------------------------------------------------------
+A PORTA QUE NÃO TEM DESTINO
+--------------------------------------------------------------------------
+A porta de ida da rua é declarada assim:
+
+    {"rect": ..., "ending": True, "hint": "pegar o ônibus"}
+
+`"ending": True` significa "não troque de cena: comece a cinemática". O `target`
+é omitido de propósito — não existe cena de destino. É a ÚNICA porta da fase sem
+`target`, e é isso que a distingue das demais.
+
+O campo `ending` da CENA (com os quadros do ônibus) é outra coisa: é a
+configuração da animação. Os dois usam o mesmo nome porque pertencem a dicts
+diferentes — a porta diz O QUE acontece, a cena diz COMO.
+
+--------------------------------------------------------------------------
+DUAS PORTAS POR CENA: IDA E VOLTA
+--------------------------------------------------------------------------
+Cada cena a partir do CORREDOR tem DUAS portas: uma avança, outra retorna.
+
+ORDEM IMPORTA: a porta de IDA é SEMPRE A PRIMEIRA da tupla "doors". O código usa
+doors[0] para montar a dica do rodapé ("Siga em frente para...").
+
+ONDE A PORTA DE VOLTA FICA
+O centro do `rect` dela é o ponto onde o personagem NASCE ao chegar de outra
+cena. Por isso a trava de entrada em core/tutorial_phase.py é indispensável: sem
+ela, nascer dentro da porta dispararia o retorno no primeiro frame.
+
+--------------------------------------------------------------------------
+SOBREPOSIÇÕES (OVERLAYS): ARTE QUE FICA POR CIMA DO PERSONAGEM
+--------------------------------------------------------------------------
+Telhado, copa de árvore e o ônibus parado existem para o Caleb passar POR TRÁS.
+Por isso não são fundo nem obstáculo: são uma camada desenhada DEPOIS do
+personagem.
+
+CADA SOBREPOSIÇÃO TEM
+  images          nomes de arquivo candidatos, em ordem de preferência
+  topleft         canto superior esquerdo na tela (padrão (0, 0))
+  center          alternativa a topleft: centro na tela
+  scale           MULTIPLICADOR do fator do FUNDO da cena (padrão 1.0)
+  size            (largura, altura) explícitos; distorce se a proporção não
+                  bater, então prefira `scale`
+  hide_on_ending  True esconde a sobreposição durante a cinemática
+
+`hide_on_ending` existe por causa do ônibus: ele fica parado na rua como
+sobreposição, e a cinemática desenha o MESMO ônibus em movimento. Sem esconder o
+parado, apareceriam dois.
+
+Nenhuma sobreposição bloqueia passagem. Quem bloqueia é `obstacles` ou `circles`.
+
+--------------------------------------------------------------------------
+A CINEMÁTICA ("ending")
+--------------------------------------------------------------------------
+Configuração na cena da rua:
+
+    images    os quadros, na ordem de exibição (onibus_1..4)
+    center    centro da animação na tela
+    topleft   alternativa a center
+    scale     multiplicador do fator do fundo
+    fps       quadros por segundo do ciclo
+    seconds   duração total
+    drift_x   px/s de deslocamento horizontal (0 = parado, só cicla)
+    fade      segundos de fade para preto no fim
+
+Os quadros CICLAM: terminado o quarto, volta ao primeiro, até acabar o tempo.
 
 CADA CENA TEM
   key         identificador curto (usado no relatório de depuração)
   title       nome exibido no placeholder e na narração opcional
   background  nomes de arquivo candidatos para o FUNDO, em ordem de preferência
   floor/wall  cores do placeholder (chão e parede)
-  spawn       (x, y) onde o personagem nasce ao entrar na cena
+  spawn       (x, y) de reserva, quando não há porta de chegada
   walkable    pygame.Rect da área em que ele pode andar
   obstacles   retângulos que bloqueiam (podem ficar vazios)
-  circles     círculos que bloqueiam: (centro_x, centro_y, raio)
+  circles     círculos que bloqueiam: (centro_x, centro_y, RAIO)
   overlays    arte desenhada POR CIMA do personagem (pode ficar vazia)
+  ending      SÓ na rua: configuração da cinemática final
   narration   linhas de texto do rodapé
   doors       portas, em ordem. CADA PORTA TEM:
                 rect    retângulo da soleira
-                target  índice da cena de destino
+                target  índice da cena de destino (omitido na porta final)
+                ending  True na porta que inicia a cinemática
                 hint    texto da dica
-                spawn   onde nascer na cena de destino (opcional)
-                back    True na porta de volta (só muda a COR no F1; a
-                        mecânica é idêntica à da ida)
-  finish      SÓ no ônibus: rect + hint. Encostar encerra a fase.
+                spawn   reserva de posição na cena de destino
+                back    True na porta de volta (só muda a COR no F1)
 """
 
 import pygame
@@ -146,7 +152,7 @@ def _c(x, y, radius):
 
 
 def build_scenes():
-    """Devolve a lista das seis cenas, na ordem do percurso.
+    """Devolve a lista das cinco cenas, na ordem do percurso.
 
     Função (e não constante) porque pygame.Rect é mutável: cada chamada cria
     retângulos novos, então uma fase reiniciada nunca herda retângulos mexidos
@@ -314,20 +320,29 @@ def build_scenes():
             ),
         },
         # ------------------------------------------------------------------
-        # 4. RUA
+        # 4. RUA — ÚLTIMA CENA, E ONDE A FASE TERMINA
         #
-        # SPAWN: (330, 460) — dentro da calçada (o walkable começa em x=280),
-        # à esquerda da cerca (x≈553) e longe da porta do ônibus.
+        # SPAWN: (330, 460) — dentro da calçada (o walkable começa em x=280).
+        # Serve só de reserva: chegando de outra cena, o personagem nasce no
+        # centro da porta de volta.
         #
-        # TELHADO E COPA: em "overlays", a camada desenhada POR CIMA do
-        # personagem. Sem "scale" aqui, os dois usam o FATOR DO FUNDO da rua
-        # multiplicado por settings.TUTORIAL_OVERLAY_SCALE (1.0). É o que
-        # garante a mesma proporção da arte de trás.
+        # TRÊS SOBREPOSIÇÕES, todas POR CIMA do personagem:
+        #   telhado  — cobre a parte de cima da rua;
+        #   copa     — cobre o tronco da árvore (a colisão do tronco está em
+        #              `obstacles`, não aqui);
+        #   onibus   — o ônibus parado, no ponto onde se embarca.
         #
-        # As posições abaixo ((759, 218) e (617, 347)) são as que você calibrou
-        # com o F1. Se o telhado ou a copa precisarem crescer ou encolher,
-        # acrescente "scale": 0.5 (metade) ou 1.5 (uma vez e meia) na entrada
-        # correspondente, sem mexer no `topleft`.
+        # O ÔNIBUS PARADO usa "hide_on_ending": quando a cinemática começa, ele
+        # é escondido e a animação assume o mesmo lugar. Sem isso apareceriam
+        # dois ônibus sobrepostos.
+        #
+        # A CINEMÁTICA ("ending") usa os quatro quadros onibus_1..4 ciclando
+        # por 10 s, centrados no mesmo ponto do ônibus parado. `drift_x` em 0
+        # mantém o ônibus no lugar; ponha um valor positivo (ex.: 140.0) para
+        # ele atravessar a tela para a direita enquanto parte.
+        #
+        # A PORTA DE IDA NÃO TEM "target": ela tem "ending": True. É o que faz
+        # a fase entrar na cinemática em vez de trocar de sala.
         # ------------------------------------------------------------------
         {
             "key": "rua",
@@ -361,11 +376,15 @@ def build_scenes():
                 _r(765, 376, 237, 190),
                 _r(772, 210, 230, 165),
                 _r(652, 421, 33, 25),
+
+                _r(280, 55, 183, 600)
             ),
             "circles": (
                 _c(668, 423, 16.5),
                 _c(668, 453, 18),
-
+                _c(455, 175, 25),
+                _c(455, 378, 25),
+                _c(455, 520, 25),
             ),
             "overlays": (
                 # TELHADO — cobre a parte de cima da rua. `topleft` posiciona o
@@ -381,20 +400,46 @@ def build_scenes():
                     "images": ("copa.png", "tutorial_copa.png"),
                     "topleft": (617, 347),
                 },
+                # ÔNIBUS PARADO — centrado no mesmo ponto do embarque (centro
+                # da porta de ida, que é _r(380, 420, 160, 80)). Some quando a
+                # cinemática começa.
+                {
+                    "images": ("onibus.png",),
+                    "center": (390, 375),
+                    "scale": 0.70,  # ← TAMANHO (multiplicador, não distorce)
+                    # "size": (240, 120),      # ← alternativa: pixels exatos, distorce
+                    "hide_on_ending": True,
+                },
             ),
+            # ------------------------------------------------------------------
+            # CINEMÁTICA FINAL — o ônibus partindo
+            # ------------------------------------------------------------------
+            "ending": {
+                "images": (
+                    "onibus_1.png",
+                    "onibus_2.png",
+                    "onibus_3.png",
+                    "onibus_4.png",
+                ),
+                "center": (630, 350),
+                "scale": 1.0,
+                "fps": 6.0,
+                "seconds": 10.0,
+                "drift_x": 0.0,
+                "fade": 1.0,
+            },
             "narration": (
                 "O ponto fica na esquina. O ônibus passa às sete.",
             ),
             "doors": (
-                # IDA
+                # IDA / CINEMÁTICA — sem "target": esta porta não leva a outra
+                # cena, ela inicia a animação final.
                 {
-                    "rect": _r(380, 420, 160, 80),
-                    "target": 5,
-                    "hint": "subir no ônibus",
+                    "rect": _r(460, 253, 10, 90),
+                    "ending": True,
+                    "hint": "pegar o ônibus",
                 },
-                # VOLTA — descer do ônibus recoloca (350, 460): à esquerda da
-                # porta do ônibus (que começa em x=380), fora dela, e fora de
-                # qualquer obstáculo.
+                # VOLTA — para a cozinha.
                 {
                     "rect": _r(760, 450, 10, 100),
                     "target": 3,
@@ -403,45 +448,6 @@ def build_scenes():
                     "back": True,
                 },
             ),
-        },
-        # ------------------------------------------------------------------
-        # 5. ÔNIBUS (última cena)
-        # ------------------------------------------------------------------
-        {
-            "key": "onibus",
-            "title": "Ônibus",
-            "background": (
-                "onibus.png",
-                "tutorial_onibus.png",
-                "bus.png",
-            ),
-            "floor": (58, 62, 74),
-            "wall": (30, 34, 44),
-            "spawn": (400, 470),
-            "walkable": _r(300, 340, 680, 260),
-            "obstacles": (),
-            "circles": (),
-            "overlays": (),
-            "narration": (
-                "O ônibus parte. A janela embaça e o mundo passa rápido demais.",
-                "Alguma coisa vai acontecer antes de você chegar.",
-            ),
-            "doors": (
-                # SÓ VOLTA: não existe cena depois do ônibus. doors[0] aqui é a
-                # volta, mas a dica do rodapé não usa ela — a `finish` tem
-                # prioridade em _exit_hint().
-                {
-                    "rect": _r(350, 420, 100, 100),
-                    "target": 4,
-                    "hint": "descer do ônibus",
-                    "spawn": (350, 460),
-                    "back": True,
-                },
-            ),
-            "finish": {
-                "rect": _r(760, 430, 160, 90),
-                "hint": "sentar",
-            },
         },
     ]
 

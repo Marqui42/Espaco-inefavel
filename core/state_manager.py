@@ -20,6 +20,7 @@ FLUXO COMPLETO
     SAVE_SELECT --slot EXISTENTE, tutorial pendente--> TUTORIAL --> MENU
     SAVE_SELECT --slot EXISTENTE, tutorial visto--> MENU
     SAVE_SELECT --ESC--> TITLE
+    MENU --ESC--> TITLE
     PLAYING --morreu--> GAME_OVER --> MENU
     PLAYING --ESC--> PAUSED --sair--> MENU
     GAME_OVER --"Menu"--> TITLE
@@ -33,20 +34,32 @@ POR QUE A MORTE NÃO VOLTA AO TÍTULO NEM AOS SAVES
 O menu de personagem é o hub: mandar o aluno ao título a cada morte custaria
 cliques e esconderia a seleção de personagem.
 
-A caixa "Deseja realmente sair?" é um SUBESTADO controlado por uma flag
-("confirm_quit") dentro de MENU e PAUSED. A confirmação de apagar um save é o
-mesmo padrão dentro de SAVE_SELECT.
+REGRA DE FECHAMENTO: SÓ O TÍTULO FECHA O JOGO
+`should_quit` é escrito em UM ÚNICO lugar: no TitleState, quando o jogador
+aperta ESC na tela inicial. Nenhum outro estado encerra o programa.
+
+Antes não era assim. O MENU tinha uma caixa "Deseja realmente sair?" cujo "Sim"
+ligava `should_quit`, e o efeito era o jogador apertar ESC na escolha de
+personagem esperando voltar ao título e, em vez disso, o programa fechar —
+perdendo a sessão inteira. O mesmo botão significava coisas diferentes em telas
+diferentes.
+
+A caixa de confirmação deixou de existir no MENU. Ele continua existindo no
+PAUSED, mas lá significa "sair da run" (voltar ao MENU), nunca "fechar o
+programa". A confirmação de apagar um save é o mesmo padrão dentro do
+SAVE_SELECT.
 
 Regras de ESC:
-- TITLE: fecha o jogo.
+- TITLE: fecha o jogo. É a ÚNICA saída do programa.
 - SETTINGS / CREDITS: volta ao título.
 - SAVE_SELECT: cancela a confirmação de exclusão, se houver; senão volta ao
   título.
 - TUTORIAL: nenhuma. A fase não tem menu (ESC é ignorado lá dentro).
-- MENU: abre a caixa "Deseja realmente sair?". Sim -> fecha o jogo.
+- MENU: volta ao TÍTULO. Sem caixa de confirmação — aqui ESC é "voltar", nunca
+  "sair".
 - PLAYING: desliga o modo construção, depois o buff, depois a remoção, depois a
   Bancada de Engenharia, depois a Bancada de Armas, e só então pausa.
-- PAUSED: abre a caixa. Sim -> MENU.
+- PAUSED: abre a caixa. Sim -> MENU (não fecha o jogo).
 - GAME_OVER: ESC não faz nada.
 
 RECARGA AO VIVO (F4)
@@ -65,7 +78,6 @@ POR QUE O DESENHO ACONTECE EM DUAS PASSADAS
    2.0), e a câmera o amplia de uma vez em end_frame().
 2. O HUD E OS PAINÉIS são desenhados direto no canvas, DEPOIS de end_frame().
    Interface não amplia: um painel de bancada esticado a 3x ficaria ilegível.
-
 REGRA AO ACRESCENTAR UM ELEMENTO: se pertence ao mundo, use `frame`; se
 pertence à interface, use `surface`.
 
@@ -105,13 +117,10 @@ import pygame
 from enum import Enum, auto
 
 from core import tutorial_phase
-
 from config import settings
 from config import balance
-
 from world.world_map import WorldMap
 from world.camera import Camera
-
 from entities.player import Player
 from entities.time_machine import TimeMachine
 from entities.robot import Robot
@@ -123,7 +132,6 @@ from entities import bench
 from entities import bench_screen
 from entities import robot_platform
 from entities import sphere_top
-
 from systems.combat import CombatSystem
 from systems.economy import Economy
 from systems.wave_manager import WaveManager
@@ -136,14 +144,12 @@ from systems.upgrade_system import (
     BENCH_WEAPON_KEYS,
 )
 from systems import collision
-
 from ui import build_menu
 from ui import hud
 from ui import menus
 from ui import save_screen
 from ui import title_screen
 from ui.hitbox_debug import draw_melee_arc
-
 from utils import live_reload
 from utils import save_manager
 from utils import viewport
@@ -221,6 +227,9 @@ class TitleState(State):
 
     Três itens: JOGAR, CONFIGURAÇÕES e CRÉDITOS. "Jogar" abre a ABA DE SAVES,
     que decide o resto.
+
+    É O ÚNICO ESTADO QUE FECHA O JOGO. O ESC aqui liga `should_quit`; em
+    qualquer outra tela o ESC apenas sobe um nível de navegação.
     """
 
     _ITEM_PLAY = 0
@@ -261,7 +270,8 @@ class TitleState(State):
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     # O jogo abre em tela cheia: ESC aqui é a saída pelo
-                    # teclado. Não há caixa de confirmação na tela inicial.
+                    # teclado. Não há caixa de confirmação na tela inicial —
+                    # e é a ÚNICA saída do programa em todo o jogo.
                     self.manager.should_quit = True
                 elif event.key in (
                     pygame.K_RETURN,
@@ -288,11 +298,9 @@ class TitleState(State):
     def update(self, dt):
         index = title_screen.menu_item_at(viewport.mouse_position())
         self._set_hover(index)
-
         if self.hover is None:
             self.hover_elapsed = 0.0
             return
-
         self.hover_elapsed += dt
 
     def draw(self, surface):
@@ -306,7 +314,6 @@ class SettingsState(State):
 
     def handle_events(self, events):
         back_rect = title_screen.back_button_rect()
-
         for event in events:
             if event.type == pygame.KEYDOWN:
                 if event.key in (
@@ -333,7 +340,6 @@ class CreditsState(State):
 
     def handle_events(self, events):
         back_rect = title_screen.back_button_rect()
-
         for event in events:
             if event.type == pygame.KEYDOWN:
                 if event.key in (
@@ -383,16 +389,13 @@ class SaveSelectState(State):
         """Abre (ou cria) o save do slot e decide o próximo estado."""
         slots = save_manager.load()
         entry = slots[index] if 0 <= index < len(slots) else None
-
         if entry is None:
             # Slot vazio: save novo, tutorial obrigatório.
             save_manager.create(index, self.manager.selected_character)
             self.manager.activate_save(index)
             self.manager.change_state(GameState.TUTORIAL)
             return
-
         self.manager.activate_save(index)
-
         if self.manager.tutorial_pending():
             self.manager.change_state(GameState.TUTORIAL)
         else:
@@ -402,7 +405,6 @@ class SaveSelectState(State):
         """Apaga o save do slot e encerra a confirmação."""
         save_manager.delete(index)
         self.confirm_delete = False
-
         if self.manager.active_save == index:
             self.manager.active_save = None
 
@@ -410,7 +412,6 @@ class SaveSelectState(State):
         if self.confirm_delete:
             self._handle_confirm(events)
             return
-
         for event in events:
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
@@ -513,10 +514,8 @@ class TutorialState(State):
         posição, que é o que torna a calibragem de hitbox prática.
         """
         reloaded, failures = live_reload.reload_data_modules()
-
         if self.phase is not None:
             self.phase.refresh()
-
         return reloaded, failures
 
     def _finish(self):
@@ -543,12 +542,21 @@ class TutorialState(State):
 
 
 class MenuState(State):
-    """SEGUNDO menu: seleção de personagem. É o hub do jogo."""
+    """SEGUNDO menu: seleção de personagem. É o hub do jogo.
+
+    ESC AQUI VOLTA AO TÍTULO — NÃO FECHA O JOGO.
+    Antes este estado abria uma caixa "Deseja realmente sair?" cujo "Sim" ligava
+    `should_quit`, e o programa fechava. Isso contradizia o resto da navegação,
+    onde ESC sempre sobe um nível: no meio da sessão, quem apertava ESC para
+    voltar perdia tudo.
+
+    Sem a caixa, `confirm_quit` deixou de existir aqui. O `draw_menu()` continua
+    recebendo os dois parâmetros porque são da assinatura de `ui/menus.py` —
+    vão com False e 1, que é o estado "sem confirmação aberta".
+    """
 
     def __init__(self, game, manager):
         super().__init__(game, manager)
-        self.confirm_quit = False
-        self.confirm_selection = 1
 
     def _selected_index(self):
         return menus.character_index(self.manager.selected_character)
@@ -572,32 +580,13 @@ class MenuState(State):
         )
         self.manager.change_state(GameState.PLAYING)
 
-    def _open_confirm(self):
-        self.confirm_quit = True
-        self.confirm_selection = 1
-
-    def _handle_confirm(self, events):
-        _, sim_rect, nao_rect = menus.confirm_box_geometry()
-        for event in events:
-            self.confirm_selection, action = menus.handle_confirm_event(
-                event, self.confirm_selection, sim_rect, nao_rect
-            )
-            if action == "confirm":
-                self.manager.should_quit = True
-                return
-            if action == "cancel":
-                self.confirm_quit = False
-                return
-
     def handle_events(self, events):
-        if self.confirm_quit:
-            self._handle_confirm(events)
-            return
-
         for event in events:
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
-                    self._open_confirm()
+                    # VOLTAR, nunca sair. `should_quit` não é tocado aqui: a
+                    # única saída do programa é o ESC no TitleState.
+                    self.manager.change_state(GameState.TITLE)
                 elif event.key in (
                     pygame.K_RETURN,
                     pygame.K_KP_ENTER,
@@ -621,11 +610,14 @@ class MenuState(State):
         pass
 
     def draw(self, surface):
+        # False = caixa de confirmação fechada; 1 = "Sim" pré-selecionado, que
+        # é o padrão do widget. Nenhum dos dois tem efeito aqui: este estado
+        # não abre confirmação nenhuma.
         menus.draw_menu(
             surface,
             self._selected_index(),
-            self.confirm_quit,
-            self.confirm_selection,
+            False,
+            1,
         )
 
 
@@ -731,7 +723,6 @@ class PlayingState(State):
         """
         if self.player.is_down:
             return
-
         self.player.position = collision.push_out(
             self.player.position,
             balance.HITBOX_PLAYER_RADIUS,
@@ -813,14 +804,12 @@ class PlayingState(State):
         if row_index == _ENGINE_ROW_REPAIR:
             self._repair_sphere()
             return
-
         if row_index == _ENGINE_ROW_SELECT:
             current = self.build_system.selected_kind
             order = list(TOWER_KINDS)
             index = order.index(current) if current in order else 0
             self.build_system.selected_kind = order[(index + 1) % len(order)]
             return
-
         if _ENGINE_ROW_TOWER_FIRST <= row_index < _ENGINE_ROW_REMOVE:
             kind = TOWER_KINDS[row_index - _ENGINE_ROW_TOWER_FIRST]
             if not build_menu.is_tower_available(kind):
@@ -831,13 +820,11 @@ class PlayingState(State):
             self.engine_bench_open = False
             self._set_feedback(f"Construindo: {TOWER_NAMES[kind]}")
             return
-
         if row_index == _ENGINE_ROW_REMOVE:
             self.build_system.set_remove_mode(True)
             self.engine_bench_open = False
             self._set_feedback("Clique numa torre para remover")
             return
-
         if row_index == _ENGINE_ROW_BUFF:
             if not self.build_system.towers:
                 self._set_feedback(_FB_NO_TOWERS)
@@ -846,7 +833,6 @@ class PlayingState(State):
             self.engine_bench_open = False
             self._set_feedback(_FB_BUFF_PROMPT)
             return
-
         if row_index == _ENGINE_ROW_ROBOT:
             self._upgrade_robot()
             return
@@ -866,7 +852,6 @@ class PlayingState(State):
         """
         if not (pygame.key.get_mods() & pygame.KMOD_CTRL):
             return
-
         if direction > 0:
             self.camera.zoom_in()
         elif direction < 0:
@@ -901,17 +886,14 @@ class PlayingState(State):
             else:
                 self.manager.change_state(GameState.PAUSED)
             return
-
         if key == pygame.K_TAB:
             self.bench_open = not self.bench_open
             if self.bench_open:
                 self.engine_bench_open = False
             return
-
         if key == pygame.K_SPACE:
             self.player.dash_pressed()
             return
-
         if key == pygame.K_e:
             if self._is_near(settings.BENCH_ENGINE_POS, settings.BENCH_INTERACT_RADIUS):
                 self.engine_bench_open = not self.engine_bench_open
@@ -922,38 +904,30 @@ class PlayingState(State):
             elif self.robot.is_player_near(self.player.position):
                 self._set_feedback(self.robot.on_interact())
             return
-
         if key == pygame.K_q:
             self.upgrades.toggle_active_slot()
             return
-
         if key == pygame.K_b:
             self.build_system.toggle_build_mode(self.build_system.selected_kind)
             return
-
         if key == pygame.K_F1:
             self.show_hitboxes = not self.show_hitboxes
             return
-
         # TODO: remover F2-F6 antes da entrega (T16).
         if key == pygame.K_F2:
             self.enemies.append(self.spawner.spawn_now("soldado_italiano_c"))
             return
-
         if key == pygame.K_F3:
             self.enemies.append(self.spawner.spawn_now("soldado_alemao_a"))
             return
-
         # F5, não F4: F4 agora é recarga ao vivo (core/game.py) e SHIFT+F4 é
         # reinício total. O F5 estava livre entre as teclas de depuração.
         if key == pygame.K_F5:
             self.enemies.append(self.spawner.spawn_now("robo_vilao"))
             return
-
         if key == pygame.K_F6:
             self.wave_manager.skip_to_next_wave()
             return
-
         # Teclas 7, 8 e 9: trocam o tipo do modo construção, sem painel aberto.
         if key in _TOWER_TYPE_KEYS and not self.bench_open and not self.engine_bench_open:
             new_kind = _TOWER_TYPE_KEYS[key]
@@ -965,14 +939,12 @@ class PlayingState(State):
             elif selected != new_kind:
                 self.build_system.selected_kind = new_kind
             return
-
         # Bancada de Engenharia: 1 a 8 executam as linhas.
         if self.engine_bench_open and key in _ENGINE_NUMBER_KEYS:
             index = _ENGINE_NUMBER_KEYS[key]
             self.engine_row = index
             self._activate_engine_row(index)
             return
-
         # Bancada de Armas: 1 a 6 compram.
         if self.bench_open and key in _BENCH_NUMBER_KEYS:
             self._buy_bench_row(_BENCH_NUMBER_KEYS[key])
@@ -991,7 +963,6 @@ class PlayingState(State):
             if message:
                 self._set_feedback(message)
             return
-
         # Sub-modo de buff: o clique escolhe a torre que recebe o nível.
         if self.build_system.buff_mode:
             cell = self.build_system.cell_under_mouse(self.camera)
@@ -1007,7 +978,6 @@ class PlayingState(State):
             else:
                 self._set_feedback(_FB_NO_RESOURCES)
             return
-
         # Sub-modo de remoção.
         if self.build_system.remove_mode:
             cell = self.build_system.cell_under_mouse(self.camera)
@@ -1021,7 +991,6 @@ class PlayingState(State):
             else:
                 self._set_feedback(_FB_NO_TOWER)
             return
-
         # Bancada de Engenharia aberta: clique nas linhas.
         if self.engine_bench_open:
             for index in range(build_menu.engine_row_count()):
@@ -1030,7 +999,6 @@ class PlayingState(State):
                     self._activate_engine_row(index)
                     return
             return
-
         # Bancada de Armas aberta: clique nas linhas.
         if self.bench_open:
             for index in _bench_rows_index():
@@ -1038,7 +1006,6 @@ class PlayingState(State):
                     self._buy_bench_row(index)
                     return
             return
-
         self.attack_requested = True
 
     # ------------------------------------------------------------------
@@ -1046,25 +1013,20 @@ class PlayingState(State):
     # ------------------------------------------------------------------
     def update(self, dt):
         self.elapsed_time += dt
-
         # O mouse chega em coordenada de CANVAS (viewport.mouse_position).
         # Quem sabe o zoom é a câmera.
         self.player.set_aim_point(
             self.camera.screen_to_world(viewport.mouse_position())
         )
-
         if self.feedback_left > 0:
             self.feedback_left = max(0.0, self.feedback_left - dt)
-
         self.player.update(dt)
         # Colisão sólida ANTES da câmera: ela segue a posição já corrigida.
         self._resolve_solid_collisions()
         self.camera.follow(self.player.position)
         self.camera.update(dt)
         self.time_machine.update(dt)
-
         self.build_system.preview_cell = self.build_system.cell_under_mouse(self.camera)
-
         self.wave_manager.update(dt)
         new_enemies = self.spawner.update(dt)
         for enemy in new_enemies:
@@ -1076,7 +1038,6 @@ class PlayingState(State):
                     settings.SHAKE_INTENSITY_PX * settings.SHAKE_BOSS_SPAWN_MULTIPLIER
                 )
         self.enemies.extend(new_enemies)
-
         tower_targets = self.build_system.enemy_targets()
         for enemy in self.enemies:
             result = enemy.update(
@@ -1087,24 +1048,20 @@ class PlayingState(State):
                 towers=tower_targets,
                 player_active=not self.player.is_down,
             )
-
             if result["sphere_damage"] > 0:
                 self.time_machine.take_damage(result["sphere_damage"])
                 self.camera.shake(
                     settings.SHAKE_INTENSITY_PX * settings.SHAKE_SPHERE_HIT_MULTIPLIER
                 )
-
             if result["player_damage"] > 0:
                 if self.player.take_damage(result["player_damage"]):
                     self.particles.spawn_player_hit(self.player.position)
                     self.camera.shake(
                         settings.SHAKE_INTENSITY_PX * settings.SHAKE_PLAYER_HIT_MULTIPLIER
                     )
-
             # T13b: dano dos inimigos às torres.
             for tower, tower_damage in result["tower_damage"]:
                 tower.take_damage(tower_damage)
-
             for target_pos in result["shots"]:
                 self.combat.add_projectile(
                     create_enemy_shot(
@@ -1113,7 +1070,6 @@ class PlayingState(State):
                         enemy.stats["damage"],
                     )
                 )
-
         if self.attack_requested and not self.bench_open and not self.player.is_down:
             self.combat.try_player_attack(
                 self.player,
@@ -1121,9 +1077,7 @@ class PlayingState(State):
                 self.enemies,
             )
         self.attack_requested = False
-
         self.combat.update(dt, self.player, self.enemies)
-
         towers_before = list(self.build_system.towers)
         self.build_system.update(dt, self.enemies, self.combat)
         for tower in towers_before:
@@ -1132,7 +1086,6 @@ class PlayingState(State):
                 self.camera.shake(
                     settings.SHAKE_INTENSITY_PX * settings.SHAKE_TOWER_DESTROYED_MULTIPLIER
                 )
-
         for enemy in self.enemies:
             if enemy.is_dead():
                 self.particles.spawn_enemy_death(
@@ -1147,7 +1100,6 @@ class PlayingState(State):
                 )
                 self.kills += 1
         self.enemies = [enemy for enemy in self.enemies if not enemy.is_dead()]
-
         self.drops = update_drops(
             self.drops,
             dt,
@@ -1163,13 +1115,10 @@ class PlayingState(State):
             self.player.position,
             player_active=not self.player.is_down,
         )
-
         self.particles.update(dt)
-
         if self.time_machine.is_destroyed():
             self._finish_run()
             return
-
         if self.player.is_out_of_lives():
             self._finish_run()
             return
@@ -1210,7 +1159,6 @@ class PlayingState(State):
         pertence à interface, use `surface`.
         """
         frame = self.camera.begin_frame()
-
         # --- 1. cenário baixo -------------------------------------------
         self.world_map.draw(
             frame,
@@ -1221,52 +1169,40 @@ class PlayingState(State):
         robot_platform.draw_base(frame, self.camera)
         for drop in self.drops:
             drop.draw(frame, self.camera)
-
         # --- 2. mobília ------------------------------------------------
         self._draw_benches(frame)
         self.time_machine.draw(frame, self.camera)
         robot_platform.draw_top(frame, self.camera)
-
         # --- 3. torres e preview ---------------------------------------
         self.build_system.draw(frame, self.camera)
         self.build_system.draw_preview(
             frame, self.camera, viewport.mouse_position(), self.economy
         )
-
         # --- 4. corpos das entidades -----------------------------------
         for enemy in self.enemies:
             enemy.draw(frame, self.camera)
-
         self.player.draw(frame, self.camera)
         self.robot.draw(frame, self.camera)
         self.combat.draw_projectiles(frame, self.camera)
         self.particles.draw(frame, self.camera)
-
         # --- 5. rótulos: passada final, por cima de todo sprite --------
         self._draw_labels(frame)
-
         # --- 6. topo da esfera: por cima do mundo e do Robô ------------
         sphere_top.draw_top(frame, self.camera, self.time_machine.stage_index())
-
         # --- 7. tela da bancada ----------------------------------------
         bench_screen.draw_top(frame, self.camera)
-
         # --- 8. depuração ----------------------------------------------
         self._draw_hitboxes(frame)
         self._draw_damage_numbers(frame)
-
         # --- 9. amplia o mundo e desenha o HUD, sem zoom ---------------
         self.camera.end_frame(surface)
-
         self._draw_hud(surface)
-
         if self.bench_open:
             build_menu.draw_bench_panel(
                 surface,
                 self._bench_rows(),
                 self.feedback_text if self.feedback_left > 0 else "",
             )
-
         if self.engine_bench_open:
             build_menu.draw_engine_panel(
                 surface,
@@ -1288,17 +1224,14 @@ class PlayingState(State):
     def _draw_hitboxes(self, surface):
         if not self.show_hitboxes:
             return
-
         color = settings.HITBOX_DEBUG_COLOR
         width = settings.HITBOX_DEBUG_LINE_WIDTH
-
         if not self.player.is_down and not self.player.is_out_of_lives():
             pos = self.camera.apply(self.player.position)
             pygame.draw.circle(
                 surface, color, (int(pos[0]), int(pos[1])),
                 balance.HITBOX_PLAYER_RADIUS, width,
             )
-
         for enemy in self.enemies:
             if enemy.is_dead():
                 continue
@@ -1307,7 +1240,6 @@ class PlayingState(State):
                 surface, color, (int(pos[0]), int(pos[1])),
                 enemy.hitbox_radius(), width,
             )
-
         for projectile in self.combat.projectiles:
             if not projectile.is_alive():
                 continue
@@ -1316,7 +1248,6 @@ class PlayingState(State):
                 surface, color, (int(pos[0]), int(pos[1])),
                 projectile.radius, width,
             )
-
         for tower in self.build_system.towers:
             if tower.is_dead():
                 continue
@@ -1326,11 +1257,8 @@ class PlayingState(State):
                 tower.hitbox_radius(), width,
             )
         self.build_system.draw_ranges(surface, self.camera, True)
-
         self.robot.draw_pickup_radius(surface, self.camera, True)
-
         collision.draw_solid_areas(surface, self.camera, settings.RED, width)
-
         draw_melee_arc(
             surface,
             self.camera,
@@ -1447,6 +1375,13 @@ def _weapon_hud_text(upgrades):
 
 
 class PausedState(State):
+    """Pausa. A caixa "Deseja realmente sair?" aqui significa SAIR DA RUN.
+
+    O "Sim" leva ao MENU (o hub) e NÃO fecha o programa. Fechar o jogo é
+    exclusividade do TitleState — é o que mantém o mesmo botão com o mesmo
+    significado em todas as telas.
+    """
+
     def __init__(self, game, manager):
         super().__init__(game, manager)
         self.confirm_quit = False
@@ -1456,10 +1391,8 @@ class PausedState(State):
         if self.confirm_quit:
             self._handle_confirm(events)
             return
-
         resume_rect = menus.pause_resume_button_rect()
         exit_rect = menus.pause_menu_button_rect()
-
         for event in events:
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
@@ -1487,8 +1420,9 @@ class PausedState(State):
                 event, self.confirm_selection, sim_rect, nao_rect
             )
             if action == "confirm":
-                # Sair da pausa leva ao SEGUNDO menu, não ao título: é o hub do
-                # jogo.
+                # Sair da pausa leva ao SEGUNDO menu, não ao título e NUNCA
+                # fecha o jogo: é o hub, e o aluno ainda está no meio de uma
+                # sessão de escolha.
                 self.confirm_quit = False
                 self.manager.change_state(GameState.MENU)
                 return
@@ -1513,7 +1447,6 @@ class GameOverState(State):
     def handle_events(self, events):
         restart_rect = menus.gameover_restart_button_rect()
         menu_rect = menus.gameover_menu_button_rect()
-
         for event in events:
             if event.type == pygame.KEYDOWN:
                 if event.key in (
@@ -1542,14 +1475,11 @@ class GameOverState(State):
 class StateManager:
     def __init__(self, game):
         self.game = game
-
         # Personagem escolhido no menu. Vive aqui para sobreviver ao reset da
         # run e ao retorno ao segundo menu depois de um game over.
         self.selected_character = menus.DEFAULT_CHARACTER
-
         # Save aberto (índice 0..5) ou None quando nenhum foi escolhido ainda.
         self.active_save = None
-
         self.states = {
             GameState.TITLE: TitleState(game, self),
             GameState.SETTINGS: SettingsState(game, self),
@@ -1562,6 +1492,7 @@ class StateManager:
             GameState.GAME_OVER: GameOverState(game, self),
         }
         self.current = GameState.TITLE
+        # A ÚNICA flag que encerra o programa. Só o TitleState a liga.
         self.should_quit = False
         self.run_stats = None
 
@@ -1575,9 +1506,12 @@ class StateManager:
         Só o TUTORIAL precisa de preparação: a fase é reiniciada a cada entrada,
         para que o jogador sempre comece no quarto. Sem isso, voltar ao tutorial
         retomaria a sala onde ele parou na última vez.
+
+        Mudar de estado NUNCA liga `should_quit`. Se algum dia for preciso sair
+        do programa a partir de outro ponto, a decisão tem de ser explícita —
+        não um efeito colateral de navegar.
         """
         self.current = new_state
-
         if new_state is GameState.TUTORIAL:
             self.states[GameState.TUTORIAL].restart()
 
@@ -1595,7 +1529,6 @@ class StateManager:
         handler = getattr(self.state, "live_reload", None)
         if callable(handler):
             return handler()
-
         return live_reload.reload_data_modules()
 
     # ------------------------------------------------------------------
@@ -1615,16 +1548,13 @@ class StateManager:
             )
 
     def ensure_save(self):
-        """Garante um save ativo. Usado pelo menu antes de iniciar a run.
-        """
+        """Garante um save ativo. Usado pelo menu antes de iniciar a run."""
         if self.active_save is not None:
             return self.active_save
-
         index = save_manager.first_empty()
         if index is None:
             self.activate_save(0)
             return self.active_save
-
         save_manager.create(index, self.selected_character)
         self.activate_save(index)
         return self.active_save

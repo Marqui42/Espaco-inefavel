@@ -3,11 +3,12 @@ core/tutorial_phase.py
 FASE TUTORIAL jogável: do quarto até o ônibus, sem nenhum menu.
 
 O QUE ESTE MÓDULO É
-Um mini-jogo dentro do jogo: seis salas em sequência, movimento WASD, colisão
+Um mini-jogo dentro do jogo: cinco salas em sequência, movimento WASD, colisão
 com paredes e mobília, animação de caminhada e de repouso, fade preto na troca
-de cena, marcador nas saídas, camada de sobreposição, narração no rodapé e
-calibração por F1. Não conhece o StateManager, não conhece save e não desenha
-HUD de combate — recebe um personagem, roda, e avisa quando termina.
+de cena, marcador nas saídas, camada de sobreposição, narração no rodapé,
+cinemática final e calibração por F1. Não conhece o StateManager, não conhece
+save e não desenha HUD de combate — recebe um personagem, roda, e avisa quando
+termina.
 
 POR QUE AUTOSSUFICIENTE
 A fase não usa Camera nem Player nem WorldMap. As salas têm o tamanho da tela e
@@ -15,39 +16,112 @@ não têm scroll; reutilizar a câmera do combate traria o clamp de bordas do mu
 (2560x1440) e a fase passaria a rolar sem motivo.
 
 --------------------------------------------------------------------------
-COLISÃO: O CORPO É UM CÍRCULO
+CINEMÁTICA FINAL: O ÔNIBUS PARTINDO
+--------------------------------------------------------------------------
+A fase NÃO termina numa sala de ônibus. A última cena é a RUA, e a porta do
+ônibus dispara uma CINEMÁTICA: o personagem entra, o ônibus parte e, ao fim de
+N segundos, a fase termina e o tutorial é gravado como visto.
+
+A porta que faz isso é a única sem `target`, marcada com `"ending": True`. Todo
+o resto do sistema de portas continua igual: `target` troca de cena, `ending`
+entra na cinemática.
+
+O QUE ACONTECE DURANTE A CINEMÁTICA
+  1. a entrada é IGNORADA — o personagem já embarcou, não há o que controlar;
+  2. o personagem NÃO é desenhado — ele está dentro do ônibus;
+  3. a sobreposição do ônibus PARADO é escondida (`hide_on_ending`), senão
+     apareceriam dois ônibus;
+  4. os quadros da cena ciclam a `fps` por `seconds`, opcionalmente deslocando
+     `drift_x` px/s para a direita (o ônibus realmente sai de cena);
+  5. nos últimos `fade` segundos, o preto sobe até cobrir a tela;
+  6. ao fim, `_finish()` é chamado.
+
+OS MARCADORES DE SAÍDA e a narração também somem durante a cinemática: são
+interface, e aqui a tela é cinema. O F1 CONTINUA funcionando, porque é com ele
+que se calibra a posição do ônibus em movimento — ele só existe nesses 10 s.
+
+FALHA SEGURA: se os quadros não existirem, a cinemática ainda roda pelo tempo
+previsto e a fase termina normalmente. Não travar num preto é melhor que exigir
+arte para avançar.
+
+--------------------------------------------------------------------------
+ONDE O PERSONAGEM NASCE AO TROCAR DE CENA: A REGRA GEOMÉTRICA
+--------------------------------------------------------------------------
+A regra NÃO é "cada porta tem um ponto de chegada escrito à mão". É calculada:
+
+    Ao entrar na cena de destino, o personagem nasce no CENTRO DO QUADRADO da
+    porta dessa cena cujo `target` aponta de volta para a cena de onde veio.
+
+POR QUE ISSO É MELHOR QUE UM `spawn` FIXO
+O par de portas de duas cenas é simétrico por definição: a porta do corredor que
+leva ao quarto é o mesmo lugar que a porta do quarto vista do outro lado.
+Escrever coordenadas à mão duplica essa informação em dois lugares, e as duas
+cópias saem de sincronia na primeira vez que o `rect` de uma porta muda.
+
+Com a regra geométrica existe UMA fonte de verdade — o `rect` da porta. Mover a
+porta move o ponto de chegada junto.
+
+QUANDO A REGRA NÃO ENCONTRA PORTA
+Só em dois casos: na PRIMEIRA cena (o quarto), que não é alcançada por porta; e
+se alguém criar uma cena sem porta de volta. Aí o código cai no `spawn` da porta
+que trouxe o jogador e, por último, no `spawn` da própria cena.
+
+A TRAVA DE ENTRADA ganhou importância com isso: o personagem nasce DENTRO do
+quadrado da porta, então sem a trava o primeiro frame já dispararia o retorno.
+
+A porta final da fase (a do ônibus) NÃO TEM `target`, então nunca é encontrada
+por essa busca — o que é o comportamento certo: não se chega a ela vindo de
+outra cena.
+
+--------------------------------------------------------------------------
+COLISÃO: CÍRCULO COM EMPURRÃO, NUNCA BLOQUEIO
 --------------------------------------------------------------------------
 O corpo do Caleb é um CÍRCULO de raio settings.TUTORIAL_PLAYER_RADIUS.
 
-Por que círculo: um retângulo trava nos cantos. Ao contornar a quina de uma
-cama, o retângulo encosta com o vértice e o personagem para de repente; o
-círculo desliza pela mesma quina sem solavanco.
+A regra de resolução é a diferença central deste arquivo:
 
-QUATRO CONSEQUÊNCIAS QUE MUDAM O CÓDIGO:
-1. Estar dentro da área caminhável significa que o CÍRCULO INTEIRO cabe — o
-   teste é `centro ± raio` contra os quatro lados, não um `Rect.contains`.
-2. Bater num RETÂNGULO é a distância do centro ao PONTO MAIS PRÓXIMO do
-   retângulo, comparada ao raio. Não é `colliderect`.
-3. Bater em OUTRO CÍRCULO é a distância entre os centros comparada à SOMA dos
-   raios. É a checagem mais simples das três e a que melhor corresponde a um
-   tronco de árvore ou a um poste.
-4. O sprite é ancorado no FUNDO do círculo: o pé fica em `player_y + raio`.
+    ANTES  -> o passo era TESTADO. Se a posição candidata encostasse em algo,
+              o passo era DESCARTADO e o personagem ficava parado.
+    AGORA  -> o passo é SEMPRE aceito. Se ele terminou dentro de algo, a
+              posição é EMPURRADA para fora pela normal do contato.
 
-DUAS FAMÍLIAS DE OBSTÁCULO NA CENA
-  obstacles  -> retângulos (cerca, cama, bancada)
-  circles    -> tuplas (centro_x, centro_y, raio) — tronco, poste, barril
+POR QUE A VERSÃO ANTIGA TRAVAVA
+Testar e descartar funciona numa parede alinhada aos eixos, porque o eixo
+bloqueado é um só e o outro continua valendo. Mas falha em três situações
+concretas desta fase:
 
-A escolha é pela ARTE. Um tronco redondo dentro de uma caixa bloqueia os quatro
-cantos vazios e o personagem para no ar; com círculo, ele encosta onde o desenho
-termina.
+  1. quina de móvel (cama, balcão): empurrar na diagonal, os dois eixos são
+     recusados e o personagem para no ar;
+  2. obstáculo CIRCULAR (tronco, esfera): a tangente não é horizontal nem
+     vertical, então os dois eixos são recusados em quase todo o contato;
+  3. corredor estreito entre uma cerca e a borda da área: idem.
 
-O raio declarado na cena é do OBSTÁCULO. O corpo soma o próprio raio: um tronco
-de raio 82 é contornado a 82 + 14 = 96 px do centro.
+Com empurrão, a componente do movimento PARALELA à superfície sobrevive. É isso
+que o jogador sente como "escorregar" em vez de "bater".
+
+COMO O EMPURRÃO É CALCULADO
+  - contra RETÂNGULO: ponto mais próximo do retângulo, normal do contato;
+  - contra CÍRCULO: soma dos raios, normal é a linha entre os centros.
+Nos dois casos o corpo é recolocado a `raio + SKIN` da superfície, e não
+exatamente sobre ela — a folga (settings.TUTORIAL_COLLISION_SKIN) evita
+oscilação de 1 px quando dois empurrões opostos se equilibram num canto.
+
+ITERAÇÃO: o empurrão é reaplicado algumas vezes por frame
+(settings.TUTORIAL_COLLISION_ITERATIONS). Num canto fechado, resolver um
+obstáculo pode empurrar o corpo para dentro do outro; a segunda passada resolve
+o segundo. Com uma passada só, o canto "vaza".
+
+SUB-PASSO: o deslocamento do frame é dividido em trechos menores que meio raio.
+Sem isso, um pico de delta time (janela arrastada, travada de 100 ms) moveria o
+corpo mais que o próprio diâmetro e ele atravessaria uma cerca de 5 px. O
+sub-passo elimina o tunelamento sem custo perceptível.
+
+O sprite é ancorado no FUNDO do círculo: o pé fica em `player_y + raio`.
 
 --------------------------------------------------------------------------
 UM ÚNICO FATOR DE AMPLIAÇÃO POR CENA — A CHAVE DESTE ARQUIVO
 --------------------------------------------------------------------------
-Fundo, sobreposições e personagem precisam compartilhar a MESMA unidade de
+Fundo, sobreposições e cinemática precisam compartilhar a MESMA unidade de
 pixel, senão o telhado fica gigante sobre uma rua pequena.
 
 Por isso o fator de ampliação é calculado UMA vez por cena, em
@@ -58,52 +132,53 @@ preenchimento (settings.TUTORIAL_BG_FILL_MODE):
     "cover"  -> factor = maior quociente
     "fit"    -> factor = menor quociente
 
-Esse número é a "escala da cena". Ele é usado em dois lugares:
+Esse número é a "escala da cena". Ele é usado em três lugares:
 
   1. no fundo, para ampliar a arte até preencher a tela;
-  2. nas SOBREPOSIÇÕES, multiplicado por settings.TUTORIAL_OVERLAY_SCALE.
+  2. nas SOBREPOSIÇÕES, multiplicado por settings.TUTORIAL_OVERLAY_SCALE;
+  3. na CINEMÁTICA, multiplicada pelo `scale` dela.
 
 BUG QUE ISSO CORRIGE
 Uma versão anterior usava um fator ABSOLUTO para as sobreposições (4.615),
 copiado da arte do quarto (156 -> 720). Funciona no quarto e falha em qualquer
 outra cena: o fundo da rua tem outra resolução, e o fator fixo ampliava o
-telhado muito além da proporção. Derivar do fundo resolve por construção.
+telhado muito além da proporção. Derivar do fundo resolve por construção — e é
+o mesmo motivo pelo qual a cinemática também deriva dele.
 
 --------------------------------------------------------------------------
 CAMADA DE SOBREPOSIÇÃO: O QUE FICA POR CIMA DO PERSONAGEM
 --------------------------------------------------------------------------
-Alguma arte precisa cobrir o personagem — o telhado de uma casa na rua, a copa
-de uma árvore. Isso não é fundo (ficaria atrás) nem obstáculo (bloquearia o
-passo): é uma terceira camada, desenhada DEPOIS do corpo do Caleb.
+Alguma arte precisa cobrir o personagem — o telhado de uma casa, a copa de uma
+árvore, o ônibus parado. Isso não é fundo (ficaria atrás) nem obstáculo
+(bloquearia o passo): é uma terceira camada, desenhada DEPOIS do corpo do Caleb.
 
 A ORDEM DE DESENHO da cena é, nesta sequência:
 
     1. FUNDO (arte da sala)
-    2. PERSONAGEM
-    3. SOBREPOSIÇÕES  <- telhado, copa: cobrem o personagem
-    4. MARCADORES DE SAÍDA
-    5. DEPURAÇÃO (F1)
-    6. NARRAÇÃO
-    7. FADE
+    2. PERSONAGEM          (suprimido durante a cinemática)
+    3. SOBREPOSIÇÕES       <- telhado, copa, ônibus parado
+    4. CINEMÁTICA          <- o ônibus partindo, por cima de tudo do mundo
+    5. MARCADORES DE SAÍDA (suprimidos durante a cinemática)
+    6. DEPURAÇÃO (F1)
+    7. NARRAÇÃO            (suprimida durante a cinemática)
+    8. FADE
 
 Os MARCADORES vêm DEPOIS das sobreposições de propósito: são aviso de
-interface, não arte de cenário.
+interface, não arte de cenário. Se ficassem embaixo, um telhado grande esconderia
+justamente a indicação de por onde sair.
 
-As sobreposições NÃO colidem. Quem bloqueia é `obstacles` / `circles`.
+As sobreposições NÃO colidem. Quem bloqueia é `obstacles` (retângulo) ou
+`circles` (círculo). Na rua, a copa cobre o tronco e é o tronco que bloqueia.
 
 --------------------------------------------------------------------------
-PORTAS DE IDA E DE VOLTA — E A TRAVA DE ENTRADA
+DUAS FAMÍLIAS DE OBSTÁCULO
 --------------------------------------------------------------------------
-Cada cena a partir do corredor tem DUAS portas: uma avança, outra retorna.
+  obstacles -> pygame.Rect (cerca, cama, bancada)
+  circles   -> tupla (centro_x, centro_y, RAIO)
 
-Quando a porta de volta fica onde o personagem nasce, o primeiro
-`_check_exits()` já a detectaria e a fase voltaria uma cena no mesmo frame — e
-de novo, e de novo, em pingue-pongue infinito.
-
-A TRAVA DE ENTRADA resolve: ao carregar uma cena, `_exits_locked` vira True e
-TODAS as saídas ficam inertes até o personagem sair de todos os retângulos de
-saída. Efeito prático: você nasce DENTRO da porta de volta, vê o brilho ciano
-ali e, ao dar o primeiro passo para fora, as portas passam a valer.
+A escolha é pela ARTE. Um tronco redondo dentro de uma caixa bloqueia os quatro
+cantos vazios e o personagem para no ar; com círculo, ele encosta onde o desenho
+termina — e escorrega em volta.
 
 --------------------------------------------------------------------------
 DUAS ANIMAÇÕES POR DIREÇÃO: WALK E IDLE
@@ -146,13 +221,15 @@ TRÊS DIFERENÇAS EM RELAÇÃO À CONVENÇÃO GENÉRICA:
 RECARGA AO VIVO (F4)
 --------------------------------------------------------------------------
 refresh() reaplica settings e cenas SEM perder a posição do personagem: mexa no
-raio, na escala, num retângulo, num CÍRCULO ou no `topleft` de uma arte, aperte
-F4 e a mudança aparece na hora.
+raio, na folga do empurrão, na escala do sprite, num retângulo, num círculo, no
+`topleft` de uma sobreposição ou no `center` da cinemática, aperte F4 e a
+mudança aparece na hora.
 
 Duas coisas do refresh() que parecem detalhe e não são:
 1. `tutorial_scenes.build_scenes()` por ATRIBUTO DE MÓDULO, nunca por nome
    importado — `from x import build_scenes` congelaria a função antiga.
-2. Os caches de arte são limpos, inclusive o de FATOR do fundo.
+2. Os caches de arte são limpos, inclusive o de FATOR do fundo e o da
+   cinemática.
 
 --------------------------------------------------------------------------
 ARTE DA SALA — TRÊS MODOS
@@ -171,8 +248,8 @@ tamanho dos pixels ao custo de não preencher a altura.
 TROCA DE CENA
 --------------------------------------------------------------------------
 Encostar numa porta inicia o fade, troca a cena no ponto mais escuro e volta a
-aparecer. Durante o fade a entrada é ignorada. Se a porta trouxer "spawn", a
-nova cena começa naquele ponto; sem ele, usa o spawn da cena.
+aparecer. Durante o fade a entrada é ignorada. A posição de chegada é calculada
+pela regra geométrica descrita acima.
 
 --------------------------------------------------------------------------
 SEM MENU, DE PROPÓSITO
@@ -190,13 +267,22 @@ from world import tutorial_scenes
 
 
 # ---------------------------------------------------------------------------
+# Constantes internas
+# ---------------------------------------------------------------------------
+# Margem para considerar dois pontos iguais, em px. Abaixo disso a diferença é
+# ruído de ponto flutuante, não deslocamento real.
+_EPSILON = 0.001
+
+# ---------------------------------------------------------------------------
 # Caches de módulo
 # ---------------------------------------------------------------------------
 _FONT_CACHE = {}
-_BG_CACHE = {}          # (caminho, tamanho) -> fundo escalado
-_BG_FACTOR_CACHE = {}   # (caminho, tamanho) -> fator de ampliação da cena
-_OVERLAY_CACHE = {}     # (caminho, tamanho) -> sobreposição escalada
-_FRAME_CACHE = {}       # (id do quadro, tamanho, espelhado) -> quadro pronto
+_BG_CACHE = {}              # (caminho, tamanho) -> fundo escalado
+_BG_FACTOR_CACHE = {}       # (caminho, tamanho) -> fator de ampliação da cena
+_OVERLAY_CACHE = {}         # (caminho, tamanho) -> sobreposição escalada
+_FRAME_CACHE = {}           # (id do quadro, tamanho, espelhado) -> quadro pronto
+_ENDING_FRAMES_CACHE = {}   # tupla de nomes -> lista de quadros originais
+_ENDING_CACHE = {}          # (id do quadro, tamanho) -> quadro escalado
 
 # Chaveados por (personagem, direção, tipo), onde tipo é "walk" ou "idle".
 # A SEPARAÇÃO POR TIPO é o que permite andar e parar mostrarem animações
@@ -233,17 +319,13 @@ _EXIT_MARK_RADIUS = 150
 # ler texto, qual das duas o faz recuar. CIANO já existe em settings.
 _BACK_DOOR_COLOR = settings.CYAN
 
-# Cor do contorno dos obstáculos CIRCULARES no F1. CIANO, como a porta de volta,
-# mas em TRAÇO FINO de círculo — a porta é uma faixa preenchida. A forma
-# distingue os dois; a cor é reaproveitada para não inventar constante nova.
+# Cor do contorno dos obstáculos CIRCULARES no F1. CIANO em TRAÇO FINO de
+# círculo — forma diferente da faixa preenchida da porta, então não confunde.
 _CIRCLE_DEBUG_COLOR = settings.CYAN
 
 # ---------------------------------------------------------------------------
 # Varredura de índices: começam em 0
 # ---------------------------------------------------------------------------
-# COMEÇA EM 0. Os arquivos do projeto usam `_0` e `_1`, e uma varredura `_1.._8`
-# carregava só o segundo quadro. Indo de 0 a 8, os dois padrões de nomenclatura
-# funcionam sem configuração.
 _WALK_INDEXES = tuple(range(0, 9))
 _IDLE_INDEXES = tuple(range(0, 5))
 
@@ -304,13 +386,18 @@ def clear_caches():
 
     O _BG_FACTOR_CACHE também é limpo, e isso importa: ele guarda o fator de
     ampliação de CADA fundo. Trocada a arte da rua, o fator muda — e um fator
-    velho em cache ampliaria o telhado na proporção errada.
+    velho em cache ampliaria o telhado e o ônibus na proporção errada.
+
+    Os caches da CINEMÁTICA também caem: os quadros do ônibus são carregados uma
+    vez e ficam em memória; trocar um deles exige limpar daqui.
     """
     _FONT_CACHE.clear()
     _BG_CACHE.clear()
     _BG_FACTOR_CACHE.clear()
     _OVERLAY_CACHE.clear()
     _FRAME_CACHE.clear()
+    _ENDING_FRAMES_CACHE.clear()
+    _ENDING_CACHE.clear()
     _PLAYER_CACHE.clear()
     _PLAYER_BASE.clear()
     _PLAYER_NOTE.clear()
@@ -340,7 +427,7 @@ def _unique(folders):
 
 
 def _scene_folders():
-    """Pastas das artes de SALA e de SOBREPOSIÇÃO, em ordem de preferência."""
+    """Pastas das artes de SALA, de SOBREPOSIÇÃO e da CINEMÁTICA."""
     return _unique(
         [
             getattr(settings, "TUTORIAL_SCENE_DIR", None),
@@ -387,7 +474,7 @@ def _find_in(folders, names):
 
 
 def _find_scene_file(names):
-    """Arquivo de arte de SALA ou de SOBREPOSIÇÃO, ou None."""
+    """Arquivo de arte de SALA, de SOBREPOSIÇÃO ou da CINEMÁTICA, ou None."""
     return _find_in(_scene_folders(), names)
 
 
@@ -420,7 +507,8 @@ def _fill_factor(mode, source_size, target_size):
     """Fator de ampliação da CENA, a partir do modo de preenchimento.
 
     É a fonte única da "escala da cena": o fundo usa este número para preencher
-    a tela, e as sobreposições usam o mesmo número para manter a proporção.
+    a tela, e as sobreposições e a cinemática usam o mesmo número para manter a
+    proporção.
 
     Três modos, todos com fator ÚNICO — aplicado igual em largura e altura, que
     é o que impede deformar a arte:
@@ -557,9 +645,9 @@ def _load_background(names, size):
 def _background_factor(names, size):
     """Fator de ampliação do FUNDO desta cena, ou 1.0 se não houver arte.
 
-    É a peça que faz as sobreposições ficarem na proporção certa. Cada cena tem
-    o seu fator — 720 / altura nativa da arte do fundo, no modo "height" —, e
-    derivar daqui evita o erro de copiar um número de outra cena.
+    É a peça que faz sobreposições e cinemática ficarem na proporção certa.
+    Cada cena tem o seu fator — 720 / altura nativa da arte do fundo, no modo
+    "height" —, e derivar daqui evita o erro de copiar um número de outra cena.
     """
     path = _find_scene_file(names)
     if path is None:
@@ -648,6 +736,65 @@ def _load_overlay(entry, bg_factor):
 
     scaled = pygame.transform.scale(surface, size)
     _OVERLAY_CACHE[cache_key] = scaled
+    return scaled
+
+
+# ---------------------------------------------------------------------------
+# Cinemática: quadros do ônibus
+# ---------------------------------------------------------------------------
+def _load_ending_frames(config):
+    """Carrega os quadros da cinemática, na ordem declarada.
+
+    A ORDEM É A DA LISTA `images` — nada de ordenar por nome. Nomes como
+    `onibus_1` a `onibus_4` até ordenariam sozinhos, mas `onibus_10` viria antes
+    de `onibus_2` numa ordenação de texto, então a lista explícita elimina a
+    classe inteira do problema.
+
+    Quadro ausente é PULADO. Se nenhum carregar, a lista fica vazia e a
+    cinemática roda pelo tempo previsto, só sem arte — o que é melhor que travar
+    num preto à espera de um PNG.
+    """
+    names = tuple(config.get("images", ()))
+    if not names:
+        return []
+
+    cached = _ENDING_FRAMES_CACHE.get(names)
+    if cached is not None:
+        return cached
+
+    frames = []
+
+    for name in names:
+        path = _find_scene_file((name,))
+        if path is None:
+            continue
+        try:
+            frames.append(pygame.image.load(str(path)).convert_alpha())
+        except (pygame.error, OSError):
+            continue
+
+    _ENDING_FRAMES_CACHE[names] = frames
+    return frames
+
+
+def _scaled_ending_frame(frame, factor):
+    """Quadro da cinemática ampliado por um fator UNIFORME, com cache."""
+    native_w, native_h = frame.get_size()
+    if native_w <= 0 or native_h <= 0:
+        return frame
+
+    size = (
+        max(1, int(round(native_w * factor))),
+        max(1, int(round(native_h * factor))),
+    )
+
+    cache_key = (id(frame), size)
+    cached = _ENDING_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    scaled = pygame.transform.scale(frame, size)
+    _ENDING_CACHE[cache_key] = scaled
     return scaled
 
 
@@ -821,6 +968,12 @@ def _sprite_factor(frame):
 
     O fator é aplicado IGUAL em largura e altura: é o que impede esticar o
     personagem para caber numa caixa.
+
+    PARA A PROPORÇÃO COM O CENÁRIO FICAR CERTA, este valor deve ser igual ao
+    fator que o fundo da cena recebeu — 720 / altura nativa da arte. No quarto,
+    arte de 156 px e sprite de 16 px pedem 4.615. Menor que isso, ele parece
+    pequeno no cenário; foi o sintoma com o valor 3 (48 px contra os 73,8 px
+    proporcionais).
     """
     explicit = getattr(settings, "TUTORIAL_PLAYER_SPRITE_SCALE", None)
     try:
@@ -873,13 +1026,13 @@ def _scaled_frame(frame, mirrored):
 def _circle_hits_rect(cx, cy, radius, rect):
     """True se o círculo (cx, cy, raio) encosta no RETÂNGULO.
 
+    Usado só pelas SAÍDAS (portas), que são teste puro: encostou, dispara. Não
+    usa folga nem empurrão — aqui não existe deslizamento.
+
     Três casos, resolvidos pelo PONTO MAIS PRÓXIMO:
       1. centro dentro do retângulo -> distância 0, bate sempre;
       2. centro fora, na diagonal  -> o ponto próximo é um vértice;
       3. centro fora, de frente    -> o ponto próximo é o pé da perpendicular.
-
-    Usar o ponto mais próximo resolve os três sem caso especial, e é o que faz
-    a quina virar uma curva em vez de uma aresta.
     """
     nearest_x = max(rect.left, min(cx, rect.right))
     nearest_y = max(rect.top, min(cy, rect.bottom))
@@ -890,26 +1043,122 @@ def _circle_hits_rect(cx, cy, radius, rect):
     return (dx * dx + dy * dy) < (radius * radius)
 
 
-def _circle_hits_circle(cx, cy, radius, circle):
-    """True se o corpo encosta num obstáculo CIRCULAR.
+def _push_out_of_rect(cx, cy, radius, rect, skin):
+    """Empurra o CÍRCULO para fora de um RETÂNGULO. Devolve (x, y).
+
+    É o coração do deslizamento: em vez de recusar o passo, esta função
+    devolve a posição na borda do obstáculo, e a componente do movimento
+    paralela à face continua valendo no frame seguinte.
+
+    A DISTÂNCIA É `raio + skin`, e não `raio`:
+      - com skin = 0, o corpo fica exatamente sobre a superfície e dois
+        empurrões opostos (parede + quina, por exemplo) podem alternar 1 px a
+        cada frame;
+      - com skin > 0, sobra uma folga invisível que mata a oscilação.
+
+    Casos:
+      1. já fora: devolve a posição intacta;
+      2. fora, encostando: projeta ao longo da normal do ponto mais próximo;
+      3. centro DENTRO do retângulo (acontece em canto muito estreito, ou se o
+         obstáculo foi criado sobre o personagem no F4): sai pela face mais
+         próxima. Sem isso, a normal seria indefinida e ele ficaria preso.
+    """
+    reach = radius + skin
+
+    nearest_x = max(rect.left, min(cx, rect.right))
+    nearest_y = max(rect.top, min(cy, rect.bottom))
+
+    dx = cx - nearest_x
+    dy = cy - nearest_y
+    distance_sq = dx * dx + dy * dy
+
+    if distance_sq >= reach * reach:
+        return cx, cy
+
+    distance = math.sqrt(distance_sq)
+
+    if distance > _EPSILON:
+        scale = reach / distance
+        return nearest_x + dx * scale, nearest_y + dy * scale
+
+    # Centro dentro do retângulo (ou exatamente sobre a borda): sai pela face
+    # mais próxima. A escolha por menor folga evita atravessar o móvel inteiro
+    # quando o personagem é pego dentro dele.
+    gaps = (
+        (cx - rect.left, "left"),
+        (rect.right - cx, "right"),
+        (cy - rect.top, "top"),
+        (rect.bottom - cy, "bottom"),
+    )
+    _, side = min(gaps)
+
+    if side == "left":
+        return rect.left - reach, cy
+    if side == "right":
+        return rect.right + reach, cy
+    if side == "top":
+        return cx, rect.top - reach
+    return cx, rect.bottom + reach
+
+
+def _push_out_of_circle(cx, cy, radius, circle, skin):
+    """Empurra o CÍRCULO para fora de outro CÍRCULO. Devolve (x, y).
 
     `circle` é a tupla (centro_x, centro_y, raio_do_obstáculo).
 
-    A regra é a soma dos raios: dois círculos se tocam quando a distância entre
-    os centros é menor que R1 + R2. Não há ponto mais próximo a calcular, não há
-    caso especial de canto — é por isso que uma árvore se comporta tão bem como
+    A regra é a SOMA DOS RAIOS: dois círculos se tocam quando a distância entre
+    os centros é menor que R1 + R2. Não há ponto mais próximo a calcular nem
+    caso especial de canto — é por isso que um tronco se comporta tão bem como
     círculo e tão mal como caixa.
 
-    Comparação em distância AO QUADRADO: evita a raiz quadrada, que é a
-    operação cara, e o sinal é o mesmo porque tudo é positivo.
+    A normal do empurrão é a linha entre os centros. Essa é a diferença que o
+    jogador sente: empurrar de frente contra a árvore desvia para o lado
+    naturalmente, sem travar.
     """
     ox, oy, obstacle_radius = circle[0], circle[1], circle[2]
-    reach = radius + obstacle_radius
+    reach = radius + obstacle_radius + skin
 
     dx = cx - ox
     dy = cy - oy
+    distance_sq = dx * dx + dy * dy
 
-    return (dx * dx + dy * dy) < (reach * reach)
+    if distance_sq >= reach * reach:
+        return cx, cy
+
+    distance = math.sqrt(distance_sq)
+
+    if distance <= _EPSILON:
+        # Centro exatamente sobre o centro do obstáculo: direção fixa, para não
+        # dividir por zero. Sai para a direita.
+        return ox + reach, cy
+
+    scale = reach / distance
+    return ox + dx * scale, oy + dy * scale
+
+
+def _clamp_inside_walkable(cx, cy, radius, walkable):
+    """Traz o centro para dentro da área caminhável. Devolve (x, y).
+
+    O CÍRCULO INTEIRO precisa caber: por isso o limite é `lado ± raio`, e não
+    `Rect.contains`. Se a área for mais estreita que o diâmetro, o eixo é
+    centralizado em vez de gerar limites invertidos (que fariam o personagem
+    pular de um lado para o outro).
+    """
+    min_x = walkable.left + radius
+    max_x = walkable.right - radius
+    if min_x > max_x:
+        cx = walkable.centerx
+    else:
+        cx = min(max(cx, min_x), max_x)
+
+    min_y = walkable.top + radius
+    max_y = walkable.bottom - radius
+    if min_y > max_y:
+        cy = walkable.centery
+    else:
+        cy = min(max(cy, min_y), max_y)
+
+    return cx, cy
 
 
 # ---------------------------------------------------------------------------
@@ -923,7 +1172,7 @@ class TutorialPhase:
         update(dt)
         draw(surface)
 
-    `is_finished()` vira True quando o personagem chega à zona final do ônibus.
+    `is_finished()` vira True quando a cinemática final termina.
     """
 
     def __init__(self, character=None, on_finish=None):
@@ -943,9 +1192,12 @@ class TutorialPhase:
         self._walk_timer = 0.0
 
         self.fade = 0.0
-        self._transition = None     # (indice_destino, spawn_ou_None)
+        self._transition = None     # (destino, spawn_da_porta, origem)
         self.finished = False
         self.show_debug = False
+
+        # Cinemática final. None = fase normal. Dict = {"elapsed", "config"}.
+        self.ending = None
 
         self._scene_time = 0.0
 
@@ -956,16 +1208,38 @@ class TutorialPhase:
         self._enter_scene(0)
 
     # ------------------------------------------------------------------
-    # Corpo e colisão
+    # Corpo, empurrão e colisão
     # ------------------------------------------------------------------
     def _radius(self):
-        """Raio do corpo de colisão, em px."""
+        """Raio do corpo de colisão, em px.
+
+        É o CORPO, não a arte: o sprite pode crescer (TUTORIAL_PLAYER_SPRITE_SCALE)
+        sem o personagem passar a atravessar paredes.
+        """
         try:
             return max(
                 1.0, float(getattr(settings, "TUTORIAL_PLAYER_RADIUS", 14.0))
             )
         except (TypeError, ValueError):
             return 14.0
+
+    def _skin(self):
+        """Folga do empurrão, em px. Ver _push_out_of_rect."""
+        try:
+            return max(
+                0.0, float(getattr(settings, "TUTORIAL_COLLISION_SKIN", 0.5))
+            )
+        except (TypeError, ValueError):
+            return 0.5
+
+    def _iterations(self):
+        """Quantas passadas de empurrão por frame."""
+        try:
+            return max(
+                1, int(getattr(settings, "TUTORIAL_COLLISION_ITERATIONS", 3))
+            )
+        except (TypeError, ValueError):
+            return 3
 
     def _feet_position(self):
         """Onde o PÉ do sprite fica: o fundo do círculo.
@@ -979,44 +1253,105 @@ class TutorialPhase:
             int(round(self.player_pos[1] + self._radius())),
         )
 
-    def _blocked(self, position):
-        """True se o CÍRCULO centrado em `position` não pode ocupar ali.
+    def _resolve_position(self, position):
+        """Devolve a posição LIVRE mais próxima de `position`.
 
-        QUATRO TESTES, nesta ordem:
+        É a única função que decide o que é válido andar. A ordem dos passos
+        dentro de cada iteração não é arbitrária:
 
-        1. CONTEÚDO NA ÁREA CAMINHÁVEL. O círculo INTEIRO precisa caber: por
-           isso `centro ± raio` contra os quatro lados, e não `contains` de
-           Rect (que testaria só o centro).
-        2. OBSTÁCULOS RETANGULARES (`obstacles`): ponto mais próximo.
-        3. OBSTÁCULOS CIRCULARES (`circles`): soma dos raios.
-        4. Nada bateu -> pode ocupar.
+        1. ÁREA CAMINHÁVEL primeiro — se o corpo saiu da sala, ele volta para
+           dentro antes de qualquer outra coisa. Empurrar contra um móvel
+           estando fora da área geraria uma correção que sai do mapa.
+        2. RETÂNGULOS depois: são as paredes e a mobília de maior área.
+        3. CÍRCULOS por último: são pontuais (tronco, esfera) e, resolvidos
+           por último, o resultado final nunca fica dentro deles.
 
-        A ordem não altera o resultado (basta um teste positivo para bloquear),
-        mas ler nesta sequência deixa claro que existem duas famílias de
-        obstáculo.
+        As ITERAÇÕES existem para o canto: empurrar para fora de um móvel pode
+        empurrar para dentro de outro. Com uma passada, o personagem "vaza"
+        pelo canto; com duas ou três, ele assenta no único ponto livre.
         """
+        walkable = self.scene.get("walkable")
+        if walkable is None:
+            return [float(position[0]), float(position[1])]
+
         radius = self._radius()
+        skin = self._skin()
+        obstacles = self.scene.get("obstacles", ())
+        circles = self.scene.get("circles", ())
+
         cx = float(position[0])
         cy = float(position[1])
 
-        walkable = self.scene.get("walkable")
-        if walkable is None:
-            return True
+        for _ in range(self._iterations()):
+            before_x, before_y = cx, cy
 
-        if cx - radius < walkable.left or cx + radius > walkable.right:
-            return True
-        if cy - radius < walkable.top or cy + radius > walkable.bottom:
-            return True
+            cx, cy = _clamp_inside_walkable(cx, cy, radius, walkable)
 
-        for obstacle in self.scene.get("obstacles", ()):
-            if _circle_hits_rect(cx, cy, radius, obstacle):
-                return True
+            for rect in obstacles:
+                cx, cy = _push_out_of_rect(cx, cy, radius, rect, skin)
 
-        for circle in self.scene.get("circles", ()):
-            if _circle_hits_circle(cx, cy, radius, circle):
-                return True
+            for circle in circles:
+                cx, cy = _push_out_of_circle(cx, cy, radius, circle, skin)
 
-        return False
+            # Convergiu: nada mais a corrigir. Sair cedo evita gastar as
+            # iterações restantes em algo já resolvido.
+            if (
+                abs(cx - before_x) <= _EPSILON
+                and abs(cy - before_y) <= _EPSILON
+            ):
+                break
+
+        return [cx, cy]
+
+    def _clamp_into_walkable(self):
+        """Traz o corpo para um ponto válido, sem perder a intenção do spawn.
+
+        Serve de rede de segurança: um `spawn` mal configurado, um raio
+        aumentado no F4, ou um obstáculo novo em cima do ponto de nascimento
+        deixariam o corpo preso. O empurrão resolve os três casos de uma vez —
+        é a mesma função do movimento, e não uma busca separada.
+        """
+        self.player_pos = self._resolve_position(self.player_pos)
+
+    # ------------------------------------------------------------------
+    # Chegada em cena — a regra geométrica
+    # ------------------------------------------------------------------
+    def _arrival_from_door(self, scene_index, from_index):
+        """Centro da porta da cena de destino que leva de volta à origem.
+
+        É A REGRA DE CHEGADA de toda troca de cena. Devolve (x, y) ou None.
+
+        POR QUE O CENTRO DA PORTA
+        A porta de volta de uma cena é, geometricamente, o mesmo lugar que a
+        porta de ida da cena vizinha vista do outro lado. Nascer no centro dela
+        é nascer "no quadrado por onde eu saí" — e a informação já existe: o
+        `rect` da porta. Escrever coordenadas à mão duplicaria esse dado e as
+        duas cópias sairiam de sincronia na primeira vez que o `rect` mudasse.
+
+        A BUSCA é por `target == from_index`, e funciona nos DOIS sentidos sem
+        caso especial:
+          - indo para a frente (A -> B), a porta de B com target A é a de volta;
+          - voltando (A -> B onde A = antiga frente), a porta de B com target A
+            é a de ida. Mesmo teste, resultado correto.
+
+        A porta final da fase (a do ônibus) NÃO TEM `target`, então nunca é
+        encontrada aqui — o que é o comportamento certo: não se chega a ela
+        vindo de outra cena.
+        """
+        if from_index is None:
+            return None
+
+        if not (0 <= scene_index < len(self.scenes)):
+            return None
+
+        scene = self.scenes[scene_index]
+
+        for door in scene.get("doors", ()):
+            if door.get("target") == from_index:
+                rect = door["rect"]
+                return (float(rect.centerx), float(rect.centery))
+
+        return None
 
     # ------------------------------------------------------------------
     # Recarga ao vivo
@@ -1024,9 +1359,10 @@ class TutorialPhase:
     def refresh(self):
         """Reaplica settings e cenas SEM perder a posição do personagem.
 
-        É o coração da calibragem ao vivo: mexa no raio, na escala, num
-        retângulo, num círculo de obstáculo ou no `topleft` de uma
-        sobreposição, aperte F4 e a mudança aparece embaixo dele.
+        É o coração da calibragem ao vivo: mexa no raio, na folga do empurrão,
+        na escala do sprite, num retângulo, num círculo, no `topleft` de uma
+        sobreposição ou no `center` da cinemática, aperte F4 e a mudança aparece
+        na hora.
 
         A cena é preservada pelo ÍNDICE, não pela referência ao dicionário:
         build_scenes() devolve dicionários NOVOS, e guardar a referência antiga
@@ -1048,51 +1384,27 @@ class TutorialPhase:
         self.scene = self.scenes[index]
         self.player_pos = position
 
-        self._clamp_into_walkable()
-
-    def _clamp_into_walkable(self):
-        """Traz o corpo para dentro da área caminhável, se ele ficou fora.
-
-        Serve de rede de segurança: um `spawn` mal configurado, um raio
-        aumentado no F4, ou um CÍRCULO de obstáculo novo em cima do ponto de
-        nascimento deixariam o corpo preso. A busca vai em direção ao centro,
-        em passos crescentes — o mais perto possível do ponto original.
-
-        ATENÇÃO: se isto está corrigindo o spawn com frequência, o valor no
-        tutorial_scenes.py está errado. O correto é nascer num ponto válido.
-        """
-        if not self._blocked(self.player_pos):
-            return
-
-        walkable = self.scene.get("walkable")
-        if walkable is None:
-            return
-
-        target_x, target_y = walkable.center
-        start_x, start_y = self.player_pos
-
-        steps = 40
-        for step in range(1, steps + 1):
-            fraction = step / steps
-            candidate = [
-                start_x + (target_x - start_x) * fraction,
-                start_y + (target_y - start_y) * fraction,
-            ]
-            if not self._blocked(candidate):
-                self.player_pos = candidate
-                return
-
-        self.player_pos = [float(target_x), float(target_y)]
+        # Durante a cinemática o personagem não está em cena: não faz sentido
+        # reposicioná-lo.
+        if self.ending is None:
+            self._clamp_into_walkable()
 
     # ------------------------------------------------------------------
     # Cena
     # ------------------------------------------------------------------
-    def _enter_scene(self, index, spawn_pos=None):
+    def _enter_scene(self, index, spawn_pos=None, from_index=None):
         """Carrega uma cena e posiciona o personagem.
 
-        SEMPRE tranca as saídas: como a porta de volta pode estar centrada no
-        spawn, sem a trava o primeiro `_check_exits()` devolveria a cena
-        anterior e a fase entraria em pingue-pongue.
+        ORDEM DE PREFERÊNCIA DA POSIÇÃO:
+        1. centro da porta que leva de volta à origem (`from_index`) — a regra
+           normal, válida em toda troca de cena;
+        2. `spawn` declarado na porta que trouxe o jogador — reserva;
+        3. `spawn` da própria cena — reserva final, usada na entrada inicial da
+           fase, quando não existe origem.
+
+        SEMPRE tranca as saídas: como a posição vem do centro de uma porta, sem
+        a trava o primeiro `_check_exits()` devolveria a cena anterior e a fase
+        entraria em pingue-pongue.
         """
         if not self.scenes:
             return
@@ -1101,15 +1413,21 @@ class TutorialPhase:
         self.index = index
         self.scene = self.scenes[index]
 
-        position = spawn_pos or self.scene.get("spawn", (640, 420))
+        position = self._arrival_from_door(index, from_index)
+
+        if position is None:
+            position = spawn_pos or self.scene.get("spawn", (640, 420))
+
         self.player_pos = [float(position[0]), float(position[1])]
 
         self.moving = False
         self._walk_timer = 0.0
         self._scene_time = 0.0
         self._exits_locked = True
+        self.ending = None
 
-        # Rede de segurança, não conserto: o spawn deve ser válido por si.
+        # O centro da porta pode cair meio para fora da área caminhável ou
+        # encostado num móvel. Aqui ele vira um ponto realmente livre.
         self._clamp_into_walkable()
 
     def scene_key(self):
@@ -1128,6 +1446,10 @@ class TutorialPhase:
 
         Nenhuma outra tecla é tratada: o tutorial não tem menu, não tem pausa e
         não tem confirmação. ESC não faz nada por decisão de projeto.
+
+        O F1 CONTINUA valendo durante a cinemática de propósito: é com ele que
+        se calibra a posição do ônibus em movimento, porque ele só existe
+        nesses dez segundos.
         """
         for event in events:
             if event.type == pygame.KEYDOWN and event.key == pygame.K_F1:
@@ -1142,14 +1464,19 @@ class TutorialPhase:
 
         self._scene_time += dt
 
+        # Cinemática final: só ela avança, nada mais.
+        if self.ending is not None:
+            self._update_ending(dt)
+            return
+
         # Troca de cena em andamento: só o fade avança.
         if self._transition is not None:
             step = dt / max(0.01, settings.TUTORIAL_FADE_SECONDS)
             self.fade = min(1.0, self.fade + step)
             if self.fade >= 1.0:
-                target, spawn_pos = self._transition
+                target, spawn_pos, origin = self._transition
                 self._transition = None
-                self._enter_scene(target, spawn_pos)
+                self._enter_scene(target, spawn_pos, from_index=origin)
             return
 
         # Fade de entrada: o preto vai sumindo enquanto o personagem já anda.
@@ -1161,18 +1488,95 @@ class TutorialPhase:
         self._check_exits()
 
     # ------------------------------------------------------------------
+    # Cinemática final
+    # ------------------------------------------------------------------
+    def _ending_config(self):
+        """Configuração da cinemática da cena atual, ou {} se não houver.
+
+        Lida a cada frame em vez de guardada: o F4 troca os dicionários de cena,
+        e uma referência antiga continuaria apontando para a configuração velha.
+        O custo é um `.get()` por frame, que é irrelevante.
+        """
+        config = self.scene.get("ending")
+        if isinstance(config, dict):
+            return config
+        return {}
+
+    def _begin_ending(self):
+        """Entra na cinemática final.
+
+        Nada de troca de cena: a RUA continua no fundo, o personagem deixa de ser
+        desenhado (entrou no ônibus), a sobreposição do ônibus PARADO é
+        escondida e os quatro quadros da animação começam a ciclar.
+        """
+        if self.ending is not None or self.finished:
+            return
+
+        self.ending = {"elapsed": 0.0, "config": self._ending_config()}
+        self.moving = False
+        self._walk_timer = 0.0
+
+    def _update_ending(self, dt):
+        """Avança a cinemática e, no fim, encerra a fase.
+
+        O FADE FINAL é feito com a mesma variável das transições: os últimos
+        `fade` segundos sobem o preto até 1.0, e o corte para o menu acontece no
+        escuro. Sem isso, a fase sairia de um ônibus em movimento direto para a
+        tela de seleção de personagem.
+        """
+        self.ending["elapsed"] += dt
+        config = self.ending["config"]
+        elapsed = self.ending["elapsed"]
+
+        seconds = self._float_option(
+            config, "seconds", "TUTORIAL_ENDING_SECONDS", 10.0
+        )
+        fade_seconds = self._float_option(
+            config, "fade", "TUTORIAL_ENDING_FADE_SECONDS", 1.0
+        )
+
+        fade_start = max(0.0, seconds - fade_seconds)
+
+        if fade_seconds > 0.0 and elapsed > fade_start:
+            self.fade = min(1.0, (elapsed - fade_start) / fade_seconds)
+        else:
+            self.fade = 0.0
+
+        if elapsed >= seconds:
+            self.fade = 1.0
+            self._finish()
+
+    def _float_option(self, config, key, setting_name, fallback):
+        """Lê um número da cena, caindo no setting e depois no padrão.
+
+        Os três níveis existem porque a MAIORIA das cenas não configura a
+        cinemática: só a rua configura, e ela pode querer sobrescrever apenas
+        parte dos valores.
+        """
+        value = config.get(key)
+        if value is None:
+            value = getattr(settings, setting_name, fallback)
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return float(fallback)
+
+    # ------------------------------------------------------------------
     # Movimento
     # ------------------------------------------------------------------
     def _move_player(self, dt):
-        """Lê WASD e anda em X e depois em Y.
+        """Lê WASD, anda e resolve o empurrão.
 
-        Os eixos são resolvidos SEPARADOS: bater numa parede na diagonal não
-        trava as duas direções — o personagem escorrega pela parede, que é o
-        comportamento esperado em jogo top-down.
+        O PASSO É SEMPRE ACEITO. Quem decide o destino final é
+        `_resolve_position`, e não uma checagem prévia: é essa inversão que faz
+        o personagem escorregar em vez de travar. Empurrar na diagonal contra
+        uma quina, ou de frente contra um círculo, preserva a componente do
+        movimento paralela à superfície.
 
-        Com corpo circular, a resolução por eixo é o que produz o deslizamento
-        natural em volta de um obstáculo REDONDO: empurrar só em X preserva o Y
-        já validado, então a árvore não segura o movimento de frente.
+        SUB-PASSO: o deslocamento é dividido em trechos menores que meio raio.
+        Sem isso, um pico de delta time (janela arrastada; MAX_DT_SECONDS é
+        0.1 s, o que dá 17 px a 170 px/s) moveria o corpo mais que o diâmetro e
+        ele atravessaria uma cerca de 5 px. Com o sub-passo, não há tunelamento.
         """
         keys = pygame.key.get_pressed()
 
@@ -1198,13 +1602,22 @@ class TutorialPhase:
         dx = horizontal / length * step
         dy = vertical / length * step
 
-        candidate = [self.player_pos[0] + dx, self.player_pos[1]]
-        if not self._blocked(candidate):
-            self.player_pos = candidate
+        # Trecho máximo: meio raio. Dois trechos por diâmetro é o mínimo para
+        # garantir que nenhuma parede mais fina que o raio seja pulada.
+        limit = max(1.0, self._radius() * 0.5)
+        distance = math.hypot(dx, dy)
+        substeps = max(1, int(math.ceil(distance / limit)))
 
-        candidate = [self.player_pos[0], self.player_pos[1] + dy]
-        if not self._blocked(candidate):
-            self.player_pos = candidate
+        step_x = dx / substeps
+        step_y = dy / substeps
+
+        position = self.player_pos
+        for _ in range(substeps):
+            position = self._resolve_position(
+                [position[0] + step_x, position[1] + step_y]
+            )
+
+        self.player_pos = position
 
     def _update_facing(self, horizontal, vertical):
         """Direção visual: o eixo dominante manda, o vertical ganha empate.
@@ -1222,31 +1635,31 @@ class TutorialPhase:
             self.facing = "right" if horizontal > 0 else "left"
 
     # ------------------------------------------------------------------
-    # Portas e fim de fase
+    # Portas
     # ------------------------------------------------------------------
     def _inside_any_exit(self, cx, cy, radius):
-        """True se o corpo encosta em ALGUMA saída (porta ou zona final).
+        """True se o corpo encosta em ALGUMA porta.
 
         Usado só pela trava de entrada. Não dispara nada: apenas informa se o
-        personagem ainda está sobre uma saída — e enquanto estiver, as saídas
+        personagem ainda está sobre uma porta — e enquanto estiver, as portas
         seguem inertes.
         """
         for door in self.scene.get("doors", ()):
             if _circle_hits_rect(cx, cy, radius, door["rect"]):
                 return True
 
-        finish = self.scene.get("finish")
-        if finish and _circle_hits_rect(cx, cy, radius, finish["rect"]):
-            return True
-
         return False
 
     def _check_exits(self):
-        """Verifica as portas (ida e volta) e a zona final.
+        """Verifica as portas da cena atual.
 
-        A TRAVA DE ENTRADA vem primeiro, e é o que impede o pingue-pongue: ao
-        carregar uma cena, as saídas ficam inertes até o personagem sair de
-        todos os retângulos de saída.
+        A TRAVA DE ENTRADA vem primeiro, e é o que impede o pingue-pongue: como
+        o personagem NASCE no centro da porta de volta, sem a trava o primeiro
+        frame já o devolveria para a cena anterior.
+
+        DUAS ESPÉCIES DE PORTA, distinguidas por um campo:
+          - `"ending": True` -> inicia a CINEMÁTICA final (não troca de cena);
+          - `"target": <int>` -> troca de cena.
 
         As portas são testadas na ordem da tupla, e a de IDA vem primeiro.
         """
@@ -1259,19 +1672,31 @@ class TutorialPhase:
             self._exits_locked = False
 
         for door in self.scene.get("doors", ()):
-            if _circle_hits_rect(cx, cy, radius, door["rect"]):
-                self._begin_transition(door["target"], door.get("spawn"))
-                return
+            if not _circle_hits_rect(cx, cy, radius, door["rect"]):
+                continue
 
-        finish = self.scene.get("finish")
-        if finish and _circle_hits_rect(cx, cy, radius, finish["rect"]):
-            self._finish()
+            if door.get("ending"):
+                self._begin_ending()
+            else:
+                self._begin_transition(door)
+            return
 
-    def _begin_transition(self, target_index, spawn_pos):
-        """Começa o fade para a cena de destino."""
+    def _begin_transition(self, door):
+        """Começa o fade para a cena de destino.
+
+        Guarda a ORIGEM junto com o destino: é ela que permite calcular, na
+        chegada, qual porta da cena nova corresponde à que o jogador atravessou.
+        """
         if self._transition is not None or self.finished:
             return
-        self._transition = (target_index, spawn_pos)
+
+        target = door.get("target")
+        if target is None:
+            # Porta sem destino e sem `ending`: dado inconsistente. Ignorar é
+            # melhor que estourar KeyError no meio do jogo.
+            return
+
+        self._transition = (target, door.get("spawn"), self.index)
 
     def _finish(self):
         """Encerra a fase e avisa o chamador."""
@@ -1288,27 +1713,38 @@ class TutorialPhase:
         """Desenha a cena na ordem correta de camadas.
 
         1. fundo
-        2. personagem
-        3. SOBREPOSIÇÕES (telhado, copa) — por cima do personagem
-        4. marcadores de saída — por cima de tudo do mundo, porque são aviso
-        5. depuração (F1)
-        6. narração
-        7. fade
+        2. personagem            (suprimido durante a cinemática)
+        3. SOBREPOSIÇÕES         (telhado, copa, ônibus parado)
+        4. CINEMÁTICA            (o ônibus partindo, por cima de tudo do mundo)
+        5. marcadores de saída   (suprimidos durante a cinemática)
+        6. depuração (F1)
+        7. narração              (suprimida durante a cinemática)
+        8. fade
 
-        A posição das sobreposições em 3 é o motivo de existirem: elas precisam
-        cobrir o Caleb para ele passar POR TRÁS do telhado e da árvore. Os
-        marcadores em 4 vêm depois de propósito — aviso de interface não pode
-        ser escondido por cenário.
+        A supressão do personagem em 2 é o que faz a cinemática funcionar: ele
+        embarcou, não está mais na rua. A supressão dos marcadores e da narração
+        em 5 e 7 é porque, nesse momento, a tela é cinema — e a narração taparia
+        justamente a parte de baixo, onde o ônibus passa.
         """
+        in_ending = self.ending is not None
+
         self._draw_background(surface)
-        self._draw_player(surface)
+
+        if not in_ending:
+            self._draw_player(surface)
+
         self._draw_overlays(surface)
-        self._draw_exit_markers(surface)
+        self._draw_ending(surface)
+
+        if not in_ending:
+            self._draw_exit_markers(surface)
 
         if self.show_debug:
             self._draw_debug(surface)
 
-        self._draw_narration(surface)
+        if not in_ending:
+            self._draw_narration(surface)
+
         self._draw_fade(surface)
 
     def _draw_background(self, surface):
@@ -1387,10 +1823,13 @@ class TutorialPhase:
         return rect
 
     def _draw_overlays(self, surface):
-        """Desenha telhado, copa e afins POR CIMA do personagem.
+        """Desenha telhado, copa e ônibus parado POR CIMA do personagem.
 
         Não colide e não bloqueia: é arte pura. O que esconde o personagem é a
         ordem de desenho, não a geometria.
+
+        `hide_on_ending` é o que evita DOIS ônibus: o parado some no instante em
+        que a cinemática começa, e a animação assume o lugar dele.
 
         O FATOR DO FUNDO é calculado uma vez por frame (fica em cache por
         caminho e tamanho) e passado a cada sobreposição. É ele que garante que
@@ -1400,11 +1839,16 @@ class TutorialPhase:
         if not overlays:
             return
 
+        in_ending = self.ending is not None
+
         bg_factor = _background_factor(
             self.scene.get("background", ()), surface.get_size()
         )
 
         for entry in overlays:
+            if in_ending and entry.get("hide_on_ending"):
+                continue
+
             image = _load_overlay(entry, bg_factor)
             if image is None:
                 continue
@@ -1417,14 +1861,84 @@ class TutorialPhase:
             if self.show_debug:
                 pygame.draw.rect(surface, settings.MAGENTA, rect, 1)
 
+    def _draw_ending(self, surface):
+        """Desenha o ônibus partindo, por cima de tudo do mundo.
+
+        O ciclo é puro módulo: `int(elapsed * fps) % len(frames)`. O quarto
+        quadro é seguido do primeiro, e assim por diante até o tempo acabar.
+
+        O FATOR é o do FUNDO desta cena multiplicado pelo `scale` da
+        configuração — o mesmo raciocínio das sobreposições. Assim o ônibus em
+        movimento nasce do mesmo tamanho do ônibus parado, sem número mágico.
+
+        `drift_x` desloca o desenho para a direita proporcionalmente ao tempo,
+        e é o que transforma "quatro quadros de um ônibus" em "um ônibus
+        saindo".
+        """
+        if self.ending is None:
+            return
+
+        config = self.ending["config"]
+
+        frames = _load_ending_frames(config)
+        if not frames:
+            # Sem arte, a cinemática ainda roda pelo tempo previsto e a fase
+            # termina. Travar num preto seria pior.
+            return
+
+        fps = self._float_option(config, "fps", "TUTORIAL_ENDING_FPS", 6.0)
+        fps = max(0.1, fps)
+
+        index = int(self.ending["elapsed"] * fps) % len(frames)
+        frame = frames[index]
+
+        bg_factor = _background_factor(
+            self.scene.get("background", ()), surface.get_size()
+        )
+        multiplier = self._float_option(
+            config, "scale", "TUTORIAL_ENDING_SCALE", 1.0
+        )
+        factor = max(0.01, bg_factor * multiplier)
+
+        image = _scaled_ending_frame(frame, factor)
+
+        drift = self._float_option(
+            config, "drift_x", "TUTORIAL_ENDING_DRIFT_X", 0.0
+        )
+        offset_x = drift * self.ending["elapsed"]
+
+        center = config.get("center")
+
+        if center is not None:
+            rect = image.get_rect(
+                center=(
+                    int(round(center[0] + offset_x)),
+                    int(round(center[1])),
+                )
+            )
+        else:
+            topleft = config.get("topleft", (0, 0))
+            rect = image.get_rect(
+                topleft=(
+                    int(round(topleft[0] + offset_x)),
+                    int(round(topleft[1])),
+                )
+            )
+
+        surface.blit(image, rect)
+
+        if self.show_debug:
+            pygame.draw.rect(surface, settings.MAGENTA, rect, 1)
+
     def _draw_exit_markers(self, surface):
         """Brilho e seta nas saídas da cena atual.
 
         Desenhado DEPOIS das sobreposições: o aviso precisa ficar legível mesmo
         quando um telhado cobre aquela parte da rua.
 
-        A COR IDENTIFICA A FUNÇÃO: amarelo avança, CIANO volta, vermelho
-        encerra a fase.
+        A COR IDENTIFICA A FUNÇÃO: amarelo avança, CIANO volta. A porta final
+        (do ônibus) usa amarelo, como as demais de ida — ela avança a fase, só
+        que por outro caminho.
         """
         if self.fade > 0.5:
             return
@@ -1432,18 +1946,14 @@ class TutorialPhase:
         targets = []
 
         for door in self.scene.get("doors", ()):
-            targets.append((door["rect"], bool(door.get("back")), False))
-
-        finish = self.scene.get("finish")
-        if finish:
-            targets.append((finish["rect"], False, True))
+            targets.append((door["rect"], bool(door.get("back"))))
 
         if not targets:
             return
 
         pulse = 0.5 + 0.5 * math.sin(self._scene_time * 4.0)
 
-        for rect, is_back, is_finish in targets:
+        for rect, is_back in targets:
             distance = math.hypot(
                 rect.centerx - self.player_pos[0],
                 rect.centery - self.player_pos[1],
@@ -1455,12 +1965,11 @@ class TutorialPhase:
             nearness = 1.0 - (distance / _EXIT_MARK_RADIUS)
             alpha = max(0, min(255, int(60 + 140 * nearness * pulse)))
 
-            if is_finish:
-                color = settings.TUTORIAL_DEBUG_FINISH_COLOR
-            elif is_back:
-                color = _BACK_DOOR_COLOR
-            else:
-                color = settings.TUTORIAL_DEBUG_DOOR_COLOR
+            color = (
+                _BACK_DOOR_COLOR
+                if is_back
+                else settings.TUTORIAL_DEBUG_DOOR_COLOR
+            )
 
             marker = pygame.Surface(rect.size, pygame.SRCALPHA)
             marker.fill((*color, alpha))
@@ -1557,20 +2066,19 @@ class TutorialPhase:
         )
 
     def _draw_debug(self, surface):
-        """F1: área caminhável, obstáculos, portas, zona final, sobreposições
-        e corpo de colisão.
+        """F1: área caminhável, obstáculos, portas, sobreposições e corpo.
 
         LEGENDA DAS CORES
           verde   -> área caminhável e obstáculos RETANGULARES
           CIANO   -> obstáculos CIRCULARES (traço de círculo)
-          amarelo -> porta de IDA
+          amarelo -> porta de IDA (inclusive a porta final do ônibus)
           ciano   -> porta de VOLTA (faixa preenchida, forma diferente)
-          vermelho-> zona final
-          magenta -> área ocupada por telhado/copa
-          branco  -> círculo do corpo do Caleb
+          magenta -> área ocupada por telhado, copa, ônibus parado e cinemática
+          branco  -> círculo do corpo do Caleb (raio + folga)
 
-        Ciano aparece duas vezes (obstáculo circular e porta de volta) porque
-        são formas distintas: um é contorno de roda, o outro é faixa preenchida.
+        Durante a CINEMÁTICA o F1 continua funcionando: é a única forma de
+        calibrar o `center` e o `scale` do ônibus em movimento, porque ele só
+        existe nesses dez segundos.
         """
         walkable = self.scene.get("walkable")
         if walkable is not None:
@@ -1602,20 +2110,26 @@ class TutorialPhase:
             )
             pygame.draw.rect(surface, color, door["rect"], 2)
 
-        finish = self.scene.get("finish")
-        if finish:
-            pygame.draw.rect(
-                surface, settings.TUTORIAL_DEBUG_FINISH_COLOR, finish["rect"], 2
+            # Marca o CENTRO da porta: é exatamente ali que o personagem nasce
+            # quando chega de outra cena.
+            pygame.draw.circle(
+                surface,
+                color,
+                (door["rect"].centerx, door["rect"].centery),
+                3,
             )
 
-        # Corpo de colisão: o círculo que realmente decide onde ele bate.
-        pygame.draw.circle(
-            surface,
-            settings.WHITE,
-            (int(self.player_pos[0]), int(self.player_pos[1])),
-            int(self._radius()),
-            1,
-        )
+        # Corpo de colisão: o círculo que realmente decide onde ele bate. É o
+        # raio + folga, então em contato com uma parede o contorno branco fica
+        # meio pixel fora dela — é assim mesmo que o empurrão trabalha.
+        if self.ending is None:
+            pygame.draw.circle(
+                surface,
+                settings.WHITE,
+                (int(self.player_pos[0]), int(self.player_pos[1])),
+                int(round(self._radius() + self._skin())),
+                1,
+            )
 
         info_font = _font(settings.FONT_SMALL_SIZE)
 
@@ -1627,17 +2141,32 @@ class TutorialPhase:
         )
         overlay_mult = getattr(settings, "TUTORIAL_OVERLAY_SCALE", 1.0)
 
+        if self.ending is not None:
+            config = self.ending["config"]
+            seconds = self._float_option(
+                config, "seconds", "TUTORIAL_ENDING_SECONDS", 10.0
+            )
+            frames = len(_load_ending_frames(config))
+            state = (
+                f"CINEMATICA {self.ending['elapsed']:.1f}/{seconds:.1f}s  "
+                f"{frames} quadro(s)"
+            )
+        else:
+            state = (
+                f"pos ({int(self.player_pos[0])}, {int(self.player_pos[1])})  "
+                f"raio {self._radius():.1f}+{self._skin():.1f}  "
+                f"olhando {self.facing}  "
+                f"anim {self._current_kind()}  "
+                f"{lock}"
+            )
+
         label = (
             f"cena {self.index + 1}/{len(self.scenes)}  "
             f"[{self.scene_key()}]  "
-            f"pos ({int(self.player_pos[0])}, {int(self.player_pos[1])})  "
-            f"raio {self._radius():.0f}  "
-            f"olhando {self.facing}  "
-            f"anim {self._current_kind()}  "
+            f"{state}  "
             f"circ {circles}  "
             f"overlays {overlays}  "
-            f"fundo x{bg_factor:.2f} (art x{overlay_mult:.2f})  "
-            f"{lock}"
+            f"fundo x{bg_factor:.2f} (art x{overlay_mult:.2f})"
         )
         image = info_font.render(label, True, settings.WHITE)
         surface.blit(
@@ -1708,12 +2237,8 @@ class TutorialPhase:
         """Texto curto da saída principal da cena atual.
 
         Sempre aponta para ADIANTE — usa doors[0], que por contrato é a porta de
-        ida. No ônibus a zona final tem prioridade, para a dica ser "sentar".
+        ida. Na rua essa porta é a do ônibus, então a dica é "pegar o ônibus".
         """
-        finish = self.scene.get("finish")
-        if finish and finish.get("hint"):
-            return f"Vá até o fim da sala para {finish['hint']}"
-
         doors = self.scene.get("doors", ())
         if doors and doors[0].get("hint"):
             return f"Siga em frente para {doors[0]['hint']}"
@@ -1744,7 +2269,7 @@ class TutorialPhase:
         return lines
 
     def _draw_fade(self, surface):
-        """Camada preta do fade entre cenas."""
+        """Camada preta do fade entre cenas e no fim da cinemática."""
         if self.fade <= 0.0:
             return
 

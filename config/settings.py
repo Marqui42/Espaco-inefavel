@@ -452,6 +452,34 @@ TUTORIAL_FINISH_LABEL = "Começar"
 #   0.75 -> três quartos
 TUTORIAL_OVERLAY_SCALE = 1
 
+# --- COLISÃO: EMPURRÃO SUAVE -------------------------------------------
+# Folga em px que o empurrão deixa entre o corpo e o obstáculo. Sem ela, o
+# personagem fica EXATAMENTE na borda e dois empurrões opostos (parede + quina)
+# podem oscilar 1 px a cada frame. 0.5 é invisível e mata a oscilação.
+TUTORIAL_COLLISION_SKIN = 0.5
+
+# Quantas vezes reaplicar o empurrão por frame. Mais de uma passada é
+# necessário quando o personagem entra num canto formado por dois obstáculos:
+# a primeira resolve um, a segunda resolve o outro. 3 é suficiente para os
+# cantos desta fase; subir disso não melhora nada visível.
+TUTORIAL_COLLISION_ITERATIONS = 3
+
+
+# --- ANIMAÇÃO FINAL: O ÔNIBUS SAINDO -----------------------------------
+# A última cena da fase não é uma sala. Ao encostar na porta do ônibus, a fase
+# entra numa CINEMÁTICA de N segundos com a animação do ônibus partindo, e só
+# então termina (gravando o tutorial como visto).
+#
+# Os quatro quadros ficam no campo "ending" da cena da RUA, em
+# world/tutorial_scenes.py. Os valores abaixo são o PADRÃO, usados quando a cena
+# não define o campo correspondente — o que permite calibrar por cena sem
+# duplicar constantes.
+TUTORIAL_ENDING_SECONDS = 10.0        # duração total da cinemática
+TUTORIAL_ENDING_FPS = 6.0             # quadros por segundo do ciclo do ônibus
+TUTORIAL_ENDING_SCALE = 1.0           # multiplicador do fator do FUNDO da cena
+TUTORIAL_ENDING_DRIFT_X = 0.0         # px/s de deslocamento horizontal
+TUTORIAL_ENDING_FADE_SECONDS = 1.0    # fade para preto no fim
+
 # ---------------------------------------------------------------------------
 # Menu de seleção de personagem (T14) — SEGUNDO menu
 # ---------------------------------------------------------------------------
