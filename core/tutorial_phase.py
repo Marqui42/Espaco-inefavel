@@ -4,10 +4,10 @@ FASE TUTORIAL jogável: do quarto até o ônibus, sem nenhum menu.
 
 O QUE ESTE MÓDULO É
 Um mini-jogo dentro do jogo: seis salas em sequência, movimento WASD, colisão
-circular com paredes e mobília, animação de caminhada e de repouso, fade preto
-na troca de cena, marcador na saída, narração no rodapé e calibração por F1.
-Não conhece o StateManager, não conhece save e não desenha HUD de combate —
-recebe um personagem, roda, e avisa quando termina.
+com paredes e mobília, animação de caminhada e de repouso, fade preto na troca
+de cena, marcador nas saídas, camada de sobreposição, narração no rodapé e
+calibração por F1. Não conhece o StateManager, não conhece save e não desenha
+HUD de combate — recebe um personagem, roda, e avisa quando termina.
 
 POR QUE AUTOSSUFICIENTE
 A fase não usa Camera nem Player nem WorldMap. As salas têm o tamanho da tela e
@@ -15,7 +15,7 @@ não têm scroll; reutilizar a câmera do combate traria o clamp de bordas do mu
 (2560x1440) e a fase passaria a rolar sem motivo.
 
 --------------------------------------------------------------------------
-COLISÃO: CÍRCULO, NÃO RETÂNGULO
+COLISÃO: O CORPO É UM CÍRCULO
 --------------------------------------------------------------------------
 O corpo do Caleb é um CÍRCULO de raio settings.TUTORIAL_PLAYER_RADIUS.
 
@@ -23,39 +23,104 @@ Por que círculo: um retângulo trava nos cantos. Ao contornar a quina de uma
 cama, o retângulo encosta com o vértice e o personagem para de repente; o
 círculo desliza pela mesma quina sem solavanco.
 
-TRÊS CONSEQUÊNCIAS QUE MUDAM O CÓDIGO:
+QUATRO CONSEQUÊNCIAS QUE MUDAM O CÓDIGO:
 1. Estar dentro da área caminhável significa que o CÍRCULO INTEIRO cabe — o
    teste é `centro ± raio` contra os quatro lados, não um `Rect.contains`.
-2. Bater num obstáculo é a distância do centro ao PONTO MAIS PRÓXIMO do
+2. Bater num RETÂNGULO é a distância do centro ao PONTO MAIS PRÓXIMO do
    retângulo, comparada ao raio. Não é `colliderect`.
-3. O sprite é ancorado no FUNDO do círculo: o pé fica em `player_y + raio`.
+3. Bater em OUTRO CÍRCULO é a distância entre os centros comparada à SOMA dos
+   raios. É a checagem mais simples das três e a que melhor corresponde a um
+   tronco de árvore ou a um poste.
+4. O sprite é ancorado no FUNDO do círculo: o pé fica em `player_y + raio`.
+
+DUAS FAMÍLIAS DE OBSTÁCULO NA CENA
+  obstacles  -> retângulos (cerca, cama, bancada)
+  circles    -> tuplas (centro_x, centro_y, raio) — tronco, poste, barril
+
+A escolha é pela ARTE. Um tronco redondo dentro de uma caixa bloqueia os quatro
+cantos vazios e o personagem para no ar; com círculo, ele encosta onde o desenho
+termina.
+
+O raio declarado na cena é do OBSTÁCULO. O corpo soma o próprio raio: um tronco
+de raio 82 é contornado a 82 + 14 = 96 px do centro.
+
+--------------------------------------------------------------------------
+UM ÚNICO FATOR DE AMPLIAÇÃO POR CENA — A CHAVE DESTE ARQUIVO
+--------------------------------------------------------------------------
+Fundo, sobreposições e personagem precisam compartilhar a MESMA unidade de
+pixel, senão o telhado fica gigante sobre uma rua pequena.
+
+Por isso o fator de ampliação é calculado UMA vez por cena, em
+`_background_factor()`, a partir do tamanho NATIVO da arte do fundo e do modo de
+preenchimento (settings.TUTORIAL_BG_FILL_MODE):
+
+    "height" -> factor = 720 / altura_nativa   (com o limite de largura)
+    "cover"  -> factor = maior quociente
+    "fit"    -> factor = menor quociente
+
+Esse número é a "escala da cena". Ele é usado em dois lugares:
+
+  1. no fundo, para ampliar a arte até preencher a tela;
+  2. nas SOBREPOSIÇÕES, multiplicado por settings.TUTORIAL_OVERLAY_SCALE.
+
+BUG QUE ISSO CORRIGE
+Uma versão anterior usava um fator ABSOLUTO para as sobreposições (4.615),
+copiado da arte do quarto (156 -> 720). Funciona no quarto e falha em qualquer
+outra cena: o fundo da rua tem outra resolução, e o fator fixo ampliava o
+telhado muito além da proporção. Derivar do fundo resolve por construção.
+
+--------------------------------------------------------------------------
+CAMADA DE SOBREPOSIÇÃO: O QUE FICA POR CIMA DO PERSONAGEM
+--------------------------------------------------------------------------
+Alguma arte precisa cobrir o personagem — o telhado de uma casa na rua, a copa
+de uma árvore. Isso não é fundo (ficaria atrás) nem obstáculo (bloquearia o
+passo): é uma terceira camada, desenhada DEPOIS do corpo do Caleb.
+
+A ORDEM DE DESENHO da cena é, nesta sequência:
+
+    1. FUNDO (arte da sala)
+    2. PERSONAGEM
+    3. SOBREPOSIÇÕES  <- telhado, copa: cobrem o personagem
+    4. MARCADORES DE SAÍDA
+    5. DEPURAÇÃO (F1)
+    6. NARRAÇÃO
+    7. FADE
+
+Os MARCADORES vêm DEPOIS das sobreposições de propósito: são aviso de
+interface, não arte de cenário.
+
+As sobreposições NÃO colidem. Quem bloqueia é `obstacles` / `circles`.
+
+--------------------------------------------------------------------------
+PORTAS DE IDA E DE VOLTA — E A TRAVA DE ENTRADA
+--------------------------------------------------------------------------
+Cada cena a partir do corredor tem DUAS portas: uma avança, outra retorna.
+
+Quando a porta de volta fica onde o personagem nasce, o primeiro
+`_check_exits()` já a detectaria e a fase voltaria uma cena no mesmo frame — e
+de novo, e de novo, em pingue-pongue infinito.
+
+A TRAVA DE ENTRADA resolve: ao carregar uma cena, `_exits_locked` vira True e
+TODAS as saídas ficam inertes até o personagem sair de todos os retângulos de
+saída. Efeito prático: você nasce DENTRO da porta de volta, vê o brilho ciano
+ali e, ao dar o primeiro passo para fora, as portas passam a valer.
 
 --------------------------------------------------------------------------
 DUAS ANIMAÇÕES POR DIREÇÃO: WALK E IDLE
 --------------------------------------------------------------------------
-Cada direção tem DUAS animações independentes, e qual entra em cena depende do
-estado de movimento:
+    andando   -> sequência `walk`
+    parado    -> sequência `idle`
 
-    andando   -> sequência `walk` (quadros 0..8)
-    parado    -> sequência `idle` (quadros 0..4)
+Parado no meio do movimento, o personagem precisa voltar ao repouso. Uma versão
+anterior carregava SÓ `walk` e, ao parar, fixava o índice em 0 — mostrando o
+primeiro quadro da caminhada para sempre.
 
-Isso corrige um bug real: uma versão anterior carregava SÓ a sequência `walk` e,
-ao parar, apenas fixava o índice em 0. Resultado: parado no meio do movimento, o
-personagem continuava exibindo o PRIMEIRO QUADRO DA CAMINHADA — os arquivos
-`caleb_idle_*_0.png` existiam no projeto e nunca eram lidos. O sintoma era "ele
-para, mas não volta para o repouso".
-
-RESERVA CRUZADA, E POR QUE ELA EXISTE
-Se a arte de `idle` de uma direção não existir, o código usa o quadro 0 da
-caminhada daquela mesma direção — e vice-versa. É melhor um pé no chão da
-caminhada do que um círculo cinza, e o diagnóstico do F1 marca a substituição
-para você saber que falta arte.
+RESERVA CRUZADA: se a arte de `idle` de uma direção não existir, usa o quadro 0
+da `walk` daquela direção, e vice-versa. O diagnóstico do F1 marca com `!`.
 
 --------------------------------------------------------------------------
 NOMES DOS SPRITES: O ÍNDICE E OS DOIS LADOS
 --------------------------------------------------------------------------
-Os arquivos do Caleb seguem esta nomenclatura, conferida nos arquivos reais:
-
     caleb_walk_down_0.png        caleb_walk_down_1.png
     caleb_walk_up_0.png          caleb_walk_up_1.png
     caleb_walk_side_left_0.png   caleb_walk_side_left_1.png
@@ -66,40 +131,28 @@ Os arquivos do Caleb seguem esta nomenclatura, conferida nos arquivos reais:
     caleb_idle_side_left_0.png
     caleb_idle_side_right_0.png
 
-    caleb_sleep_down_0.png       (não usado na fase tutorial)
-
 TRÊS DIFERENÇAS EM RELAÇÃO À CONVENÇÃO GENÉRICA:
 
-1. O ÍNDICE COMEÇA EM 0. Uma versão anterior procurava `_1.._8` e ignorava
-   silenciosamente o `_0`, que é justamente o primeiro quadro — a caminhada
-   parecia congelada. Aqui a varredura vai de 0 a 8 (walk) e de 0 a 4 (idle),
-   atendendo as duas convenções sem configuração extra.
-
-2. A LATERAL SE CHAMA `side_left` / `side_right`, e não `left` / `right`.
-
-3. E OS DOIS LADOS ESTÃO INVERTIDOS EM RELAÇÃO AO CONTEÚDO.
+1. O ÍNDICE COMEÇA EM 0. Uma versão anterior procurava `_1.._8` e ignorava o
+   `_0`, que é o primeiro quadro — a caminhada parecia congelada.
+2. A LATERAL SE CHAMA `side_left` / `side_right`, não `left` / `right`.
+3. E OS DOIS LADOS ESTÃO INVERTIDOS EM RELAÇÃO AO CONTEÚDO:
    `caleb_walk_side_right_*.png` contém o Caleb olhando para a ESQUERDA. A arte
-   está correta; o nome está trocado. O sintoma era "vira para a direita, anima
-   para o lado errado". A correção está em _SPRITE_FALLBACKS e é deliberadamente
-   documentada: quem abrir este arquivo no futuro precisa saber que a inversão é
-   intencional, e não um bug reintroduzido.
-
-DIAGNÓSTICO (F1): a última linha da tela mostra, por direção, quantos quadros
-carregaram em CADA animação (`w` = walk, `i` = idle), de qual base vieram e se
-houve substituição ou espelhamento. É o que responde "por que não volta para o
-repouso" num olhar.
+   está correta; o nome está trocado. A correção está em _SPRITE_FALLBACKS e é
+   deliberadamente documentada — quem abrir este arquivo no futuro precisa saber
+   que a inversão é intencional, e não um bug reintroduzido.
 
 --------------------------------------------------------------------------
 RECARGA AO VIVO (F4)
 --------------------------------------------------------------------------
 refresh() reaplica settings e cenas SEM perder a posição do personagem: mexa no
-raio ou na escala, aperte F4 e a mudança aparece embaixo dele.
+raio, na escala, num retângulo, num CÍRCULO ou no `topleft` de uma arte, aperte
+F4 e a mudança aparece na hora.
 
 Duas coisas do refresh() que parecem detalhe e não são:
 1. `tutorial_scenes.build_scenes()` por ATRIBUTO DE MÓDULO, nunca por nome
    importado — `from x import build_scenes` congelaria a função antiga.
-2. Os caches de arte são limpos. Sem isso, um PNG recém-adicionado continuaria
-   invisível, porque o cache é indexado por caminho.
+2. Os caches de arte são limpos, inclusive o de FATOR do fundo.
 
 --------------------------------------------------------------------------
 ARTE DA SALA — TRÊS MODOS
@@ -117,7 +170,7 @@ tamanho dos pixels ao custo de não preencher a altura.
 --------------------------------------------------------------------------
 TROCA DE CENA
 --------------------------------------------------------------------------
-Encostar na porta inicia o fade, troca a cena no ponto mais escuro e volta a
+Encostar numa porta inicia o fade, troca a cena no ponto mais escuro e volta a
 aparecer. Durante o fade a entrada é ignorada. Se a porta trouxer "spawn", a
 nova cena começa naquele ponto; sem ele, usa o spawn da cena.
 
@@ -140,7 +193,9 @@ from world import tutorial_scenes
 # Caches de módulo
 # ---------------------------------------------------------------------------
 _FONT_CACHE = {}
-_BG_CACHE = {}          # (caminho, tamanho) -> superfície escalada
+_BG_CACHE = {}          # (caminho, tamanho) -> fundo escalado
+_BG_FACTOR_CACHE = {}   # (caminho, tamanho) -> fator de ampliação da cena
+_OVERLAY_CACHE = {}     # (caminho, tamanho) -> sobreposição escalada
 _FRAME_CACHE = {}       # (id do quadro, tamanho, espelhado) -> quadro pronto
 
 # Chaveados por (personagem, direção, tipo), onde tipo é "walk" ou "idle".
@@ -174,23 +229,30 @@ _FACING_VECTORS = {
 # Distância (px) a partir da qual a saída começa a brilhar.
 _EXIT_MARK_RADIUS = 150
 
+# Cor da porta de VOLTA. Distinta do amarelo da ida para o jogador saber, sem
+# ler texto, qual das duas o faz recuar. CIANO já existe em settings.
+_BACK_DOOR_COLOR = settings.CYAN
+
+# Cor do contorno dos obstáculos CIRCULARES no F1. CIANO, como a porta de volta,
+# mas em TRAÇO FINO de círculo — a porta é uma faixa preenchida. A forma
+# distingue os dois; a cor é reaproveitada para não inventar constante nova.
+_CIRCLE_DEBUG_COLOR = settings.CYAN
+
 # ---------------------------------------------------------------------------
 # Varredura de índices: começam em 0
 # ---------------------------------------------------------------------------
 # COMEÇA EM 0. Os arquivos do projeto usam `_0` e `_1`, e uma varredura `_1.._8`
 # carregava só o segundo quadro. Indo de 0 a 8, os dois padrões de nomenclatura
-# (base 0 e base 1) funcionam sem configuração.
+# funcionam sem configuração.
 _WALK_INDEXES = tuple(range(0, 9))
 _IDLE_INDEXES = tuple(range(0, 5))
 
-# Quantos quadros procurar por tipo. Usado pela varredura e pelo diagnóstico.
 _KIND_INDEXES = {
     "walk": _WALK_INDEXES,
     "idle": _IDLE_INDEXES,
 }
 
-# Tipos que compõem a animação do personagem, na ordem em que são tentados
-# quando um deles está faltando.
+# Tipos que compõem a animação do personagem.
 _KINDS = ("walk", "idle")
 
 # ---------------------------------------------------------------------------
@@ -209,13 +271,6 @@ _KINDS = ("walk", "idle")
 # Por isso a direção "left" carrega a base "side_right" e vice-versa. NÃO
 # "conserte" isso trocando os nomes aqui de volta: o resultado seria voltar ao
 # sintoma original ("vira para a direita, anima para o lado errado").
-#
-# Se um dia os PNGs forem renomeados para o lado correto, é ESTE bloco que
-# precisa ser invertido de volta — e nada mais.
-#
-# "side" é assumido olhando para a DIREITA, por isso entra espelhado em "left".
-# "down" fecha a cadeia: feio, mas melhor que um círculo cinza, e o diagnóstico
-# do F1 avisa que a direção está em reserva.
 _SPRITE_FALLBACKS = {
     "down": (
         ("down", False),
@@ -246,10 +301,15 @@ def clear_caches():
 
     Chamado no refresh(). Sem isto, um PNG recém-adicionado não apareceria: o
     cache é indexado por caminho e o caminho não muda quando o arquivo surge.
-    As FONTES também caem, porque FONT_* pode ter mudado.
+
+    O _BG_FACTOR_CACHE também é limpo, e isso importa: ele guarda o fator de
+    ampliação de CADA fundo. Trocada a arte da rua, o fator muda — e um fator
+    velho em cache ampliaria o telhado na proporção errada.
     """
     _FONT_CACHE.clear()
     _BG_CACHE.clear()
+    _BG_FACTOR_CACHE.clear()
+    _OVERLAY_CACHE.clear()
     _FRAME_CACHE.clear()
     _PLAYER_CACHE.clear()
     _PLAYER_BASE.clear()
@@ -280,7 +340,7 @@ def _unique(folders):
 
 
 def _scene_folders():
-    """Pastas das artes de SALA, em ordem de preferência."""
+    """Pastas das artes de SALA e de SOBREPOSIÇÃO, em ordem de preferência."""
     return _unique(
         [
             getattr(settings, "TUTORIAL_SCENE_DIR", None),
@@ -327,7 +387,7 @@ def _find_in(folders, names):
 
 
 def _find_scene_file(names):
-    """Arquivo de arte de SALA, ou None."""
+    """Arquivo de arte de SALA ou de SOBREPOSIÇÃO, ou None."""
     return _find_in(_scene_folders(), names)
 
 
@@ -356,14 +416,46 @@ def _blit_centered(target, source):
     )
 
 
+def _fill_factor(mode, source_size, target_size):
+    """Fator de ampliação da CENA, a partir do modo de preenchimento.
+
+    É a fonte única da "escala da cena": o fundo usa este número para preencher
+    a tela, e as sobreposições usam o mesmo número para manter a proporção.
+
+    Três modos, todos com fator ÚNICO — aplicado igual em largura e altura, que
+    é o que impede deformar a arte:
+
+    "height" -> fator pela ALTURA, mas limitado pela largura (uma arte
+                panorâmica não pode sair cortada nas laterais).
+    "cover"  -> MAIOR quociente: preenche tudo, corta o excedente.
+    "fit"    -> MENOR quociente: cabe inteira, com margem em toda a volta.
+    """
+    source_w, source_h = source_size
+    target_w, target_h = target_size
+
+    if source_w <= 0 or source_h <= 0 or target_w <= 0 or target_h <= 0:
+        return 1.0
+
+    if mode == "cover":
+        return max(target_w / source_w, target_h / source_h)
+
+    if mode == "height":
+        factor = target_h / source_h
+        if source_w * factor > target_w:
+            factor = target_w / source_w
+        if getattr(settings, "TUTORIAL_BG_SNAP_INTEGER", False) and factor >= 1.0:
+            factor = max(1.0, float(int(factor)))
+        return factor
+
+    return min(target_w / source_w, target_h / source_h)
+
+
 def _scale_cover(surface, size):
     """Amplia para preencher `size`, cortando o excedente."""
+    factor = _fill_factor("cover", surface.get_size(), size)
     source_w, source_h = surface.get_size()
     if source_w <= 0 or source_h <= 0:
         return surface
-
-    target_w, target_h = size
-    factor = max(target_w / source_w, target_h / source_h)
 
     scaled = pygame.transform.scale(
         surface,
@@ -380,12 +472,10 @@ def _scale_cover(surface, size):
 
 def _scale_fit(surface, size):
     """Amplia para caber inteira em `size`, com margem em toda a volta."""
+    factor = _fill_factor("fit", surface.get_size(), size)
     source_w, source_h = surface.get_size()
     if source_w <= 0 or source_h <= 0:
         return surface
-
-    target_w, target_h = size
-    factor = min(target_w / source_w, target_h / source_h)
 
     scaled = pygame.transform.scale(
         surface,
@@ -407,22 +497,14 @@ def _scale_height(surface, size):
     Fator ÚNICO pela altura: a largura cresce pelo MESMO fator, que é o que
     impede a deformação. O que sobra na horizontal é preto, centralizado.
 
-    Dois limites:
-    1. se a arte, nesse fator, passar da largura da tela, o fator cai até caber;
-    2. TUTORIAL_BG_SNAP_INTEGER arredonda para baixo, uniformizando pixels.
+    Dois limites, ambos em _fill_factor: se a arte, nesse fator, passar da
+    largura da tela, o fator cai até caber; e TUTORIAL_BG_SNAP_INTEGER
+    arredonda para baixo, uniformizando o tamanho dos pixels.
     """
+    factor = _fill_factor("height", surface.get_size(), size)
     source_w, source_h = surface.get_size()
     if source_w <= 0 or source_h <= 0:
         return surface
-
-    target_w, target_h = size
-    factor = target_h / source_h
-
-    if source_w * factor > target_w:
-        factor = target_w / source_w
-
-    if getattr(settings, "TUTORIAL_BG_SNAP_INTEGER", False) and factor >= 1.0:
-        factor = max(1.0, float(int(factor)))
 
     scaled = pygame.transform.scale(
         surface,
@@ -472,6 +554,103 @@ def _load_background(names, size):
     return scaled
 
 
+def _background_factor(names, size):
+    """Fator de ampliação do FUNDO desta cena, ou 1.0 se não houver arte.
+
+    É a peça que faz as sobreposições ficarem na proporção certa. Cada cena tem
+    o seu fator — 720 / altura nativa da arte do fundo, no modo "height" —, e
+    derivar daqui evita o erro de copiar um número de outra cena.
+    """
+    path = _find_scene_file(names)
+    if path is None:
+        return 1.0
+
+    cache_key = (str(path), tuple(size))
+    cached = _BG_FACTOR_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    try:
+        surface = pygame.image.load(str(path))
+        native = surface.get_size()
+    except (pygame.error, OSError):
+        _BG_FACTOR_CACHE[cache_key] = 1.0
+        return 1.0
+
+    mode = getattr(settings, "TUTORIAL_BG_FILL_MODE", "height")
+    factor = _fill_factor(mode, native, size)
+
+    _BG_FACTOR_CACHE[cache_key] = factor
+    return factor
+
+
+def _load_overlay(entry, bg_factor):
+    """Uma sobreposição escalada, ou None se a arte não existir.
+
+    TAMANHO — três caminhos, nesta ordem:
+
+    1. `size` explícito na entrada: força largura e altura. Distorce a arte se a
+       proporção não bater, então só use quando for intencional.
+    2. `scale` da entrada x bg_factor: `scale` é MULTIPLICADOR do fator do
+       fundo, não um fator absoluto. 0.5 = metade do proporcional.
+    3. settings.TUTORIAL_OVERLAY_SCALE x bg_factor: o padrão.
+
+    Em 2 e 3 o fator é UNIFORME, aplicado igual em largura e altura — é o que
+    mantém a proporção da arte.
+    """
+    names = entry.get("images", ())
+    path = _find_scene_file(names)
+    if path is None:
+        return None
+
+    try:
+        surface = pygame.image.load(str(path))
+    except (pygame.error, OSError):
+        return None
+
+    try:
+        surface = surface.convert_alpha()
+    except pygame.error:
+        pass
+
+    native_w, native_h = surface.get_size()
+    if native_w <= 0 or native_h <= 0:
+        return None
+
+    explicit = entry.get("size")
+    if explicit:
+        size = (
+            max(1, int(round(explicit[0]))),
+            max(1, int(round(explicit[1]))),
+        )
+    else:
+        multiplier = entry.get("scale")
+        if multiplier is None:
+            multiplier = getattr(settings, "TUTORIAL_OVERLAY_SCALE", 1.0)
+        try:
+            multiplier = float(multiplier)
+        except (TypeError, ValueError):
+            multiplier = 1.0
+
+        # O fator do FUNDO é a base. Sem ele, um valor absoluto funcionaria numa
+        # cena e estouraria na seguinte — foi exatamente o bug do telhado.
+        factor = max(0.01, bg_factor * multiplier)
+
+        size = (
+            max(1, int(round(native_w * factor))),
+            max(1, int(round(native_h * factor))),
+        )
+
+    cache_key = (str(path), size)
+    cached = _OVERLAY_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    scaled = pygame.transform.scale(surface, size)
+    _OVERLAY_CACHE[cache_key] = scaled
+    return scaled
+
+
 # ---------------------------------------------------------------------------
 # Sprites do personagem
 # ---------------------------------------------------------------------------
@@ -481,9 +660,6 @@ def _load_sequence(character, base, kind, indexes):
     Os índices vêm de _KIND_INDEXES e COMEÇAM EM 0, porque é assim que os
     arquivos do projeto são nomeados. Índice ausente é pulado, então uma
     sequência incompleta apenas encurta a animação — nunca quebra.
-
-    Devolve (quadros, faixa_de_índices). Os quadros ficam na ordem dos índices,
-    que é a ordem correta da animação.
     """
     frames = []
     found = []
@@ -509,8 +685,8 @@ def _load_sequence(character, base, kind, indexes):
 def _load_single(character, base, kind):
     """Quadro único do tipo pedido, sem índice.
 
-    Os nomes tentados mantêm o tipo na frente (`_walk_` / `_idle_`) porque
-    eles são coisas diferentes: um é o pé no ar, o outro é o pé no chão.
+    Os nomes tentados mantêm o tipo na frente (`_walk_` / `_idle_`) porque eles
+    são coisas diferentes: um é o pé no ar, o outro é o pé no chão.
     `{ch}_{base}.png` fica por último, como curinga para arte sem tipo.
     """
     path = _find_player_file(
@@ -553,12 +729,10 @@ def _load_kind(character, facing, kind):
 def _load_animation(character, facing, kind):
     """Quadros de uma animação numa direção, com reserva cruzada.
 
-    Devolve (frames, espelhado).
-
-    A RESERVA CRUZADA é o que evita o personagem "sumir" quando falta um dos
-    dois tipos de arte numa direção: se não houver `idle`, usa o quadro 0 da
-    `walk`; se não houver `walk`, usa o quadro 0 do `idle`. A substituição é
-    registrada em _PLAYER_NOTE para o diagnóstico do F1 apontar a falta.
+    A RESERVA CRUZADA evita o personagem "sumir" quando falta um dos dois tipos
+    de arte numa direção: se não houver `idle`, usa o quadro 0 da `walk`; se não
+    houver `walk`, usa o quadro 0 do `idle`. A substituição é registrada em
+    _PLAYER_NOTE para o diagnóstico do F1 apontar a falta.
     """
     cache_key = (character, facing, kind)
     if cache_key in _PLAYER_CACHE:
@@ -568,7 +742,6 @@ def _load_animation(character, facing, kind):
     note = ""
 
     if not frames:
-        # Reserva cruzada: o outro tipo, na MESMA direção.
         other = "idle" if kind == "walk" else "walk"
         frames, mirrored, base, label = _load_kind(character, facing, other)
         if frames:
@@ -588,10 +761,8 @@ def player_sprite_status():
 
         sprite down w2 i1 | up w2 i1 | left w2 i1 | right w2 i1
 
-    Onde `w` é a caminhada e `i` é o repouso. Um `!` depois do tipo indica
-    reserva cruzada (faltou aquela arte e o outro tipo entrou no lugar), e
-    `esp` indica espelhamento. É a linha que responde, de uma vez, tanto
-    "por que não volta para o repouso" quanto "por que o lado está vazio".
+    `w` é caminhada, `i` é repouso. `!` indica reserva cruzada e `esp` indica
+    espelhamento.
     """
     character = getattr(settings, "TUTORIAL_CHARACTER", "caleb")
     parts = []
@@ -700,7 +871,7 @@ def _scaled_frame(frame, mirrored):
 # Geometria de colisão
 # ---------------------------------------------------------------------------
 def _circle_hits_rect(cx, cy, radius, rect):
-    """True se o círculo (cx, cy, raio) encosta no retângulo.
+    """True se o círculo (cx, cy, raio) encosta no RETÂNGULO.
 
     Três casos, resolvidos pelo PONTO MAIS PRÓXIMO:
       1. centro dentro do retângulo -> distância 0, bate sempre;
@@ -717,6 +888,28 @@ def _circle_hits_rect(cx, cy, radius, rect):
     dy = cy - nearest_y
 
     return (dx * dx + dy * dy) < (radius * radius)
+
+
+def _circle_hits_circle(cx, cy, radius, circle):
+    """True se o corpo encosta num obstáculo CIRCULAR.
+
+    `circle` é a tupla (centro_x, centro_y, raio_do_obstáculo).
+
+    A regra é a soma dos raios: dois círculos se tocam quando a distância entre
+    os centros é menor que R1 + R2. Não há ponto mais próximo a calcular, não há
+    caso especial de canto — é por isso que uma árvore se comporta tão bem como
+    círculo e tão mal como caixa.
+
+    Comparação em distância AO QUADRADO: evita a raiz quadrada, que é a
+    operação cara, e o sinal é o mesmo porque tudo é positivo.
+    """
+    ox, oy, obstacle_radius = circle[0], circle[1], circle[2]
+    reach = radius + obstacle_radius
+
+    dx = cx - ox
+    dy = cy - oy
+
+    return (dx * dx + dy * dy) < (reach * reach)
 
 
 # ---------------------------------------------------------------------------
@@ -756,6 +949,10 @@ class TutorialPhase:
 
         self._scene_time = 0.0
 
+        # Trava de entrada: True enquanto as saídas estão inertes logo após
+        # carregar uma cena.
+        self._exits_locked = True
+
         self._enter_scene(0)
 
     # ------------------------------------------------------------------
@@ -785,10 +982,18 @@ class TutorialPhase:
     def _blocked(self, position):
         """True se o CÍRCULO centrado em `position` não pode ocupar ali.
 
-        Contenção na área caminhável exige o círculo INTEIRO dentro: por isso
-        o teste é `centro ± raio` contra os quatro lados, e não `contains` de
-        Rect. Bater num obstáculo é `_circle_hits_rect`, que trata a quina como
-        curva.
+        QUATRO TESTES, nesta ordem:
+
+        1. CONTEÚDO NA ÁREA CAMINHÁVEL. O círculo INTEIRO precisa caber: por
+           isso `centro ± raio` contra os quatro lados, e não `contains` de
+           Rect (que testaria só o centro).
+        2. OBSTÁCULOS RETANGULARES (`obstacles`): ponto mais próximo.
+        3. OBSTÁCULOS CIRCULARES (`circles`): soma dos raios.
+        4. Nada bateu -> pode ocupar.
+
+        A ordem não altera o resultado (basta um teste positivo para bloquear),
+        mas ler nesta sequência deixa claro que existem duas famílias de
+        obstáculo.
         """
         radius = self._radius()
         cx = float(position[0])
@@ -807,6 +1012,10 @@ class TutorialPhase:
             if _circle_hits_rect(cx, cy, radius, obstacle):
                 return True
 
+        for circle in self.scene.get("circles", ()):
+            if _circle_hits_circle(cx, cy, radius, circle):
+                return True
+
         return False
 
     # ------------------------------------------------------------------
@@ -815,8 +1024,9 @@ class TutorialPhase:
     def refresh(self):
         """Reaplica settings e cenas SEM perder a posição do personagem.
 
-        É o coração da calibragem ao vivo: mexa no raio ou na escala, aperte F4
-        e a mudança aparece embaixo dele, no lugar onde ele está.
+        É o coração da calibragem ao vivo: mexa no raio, na escala, num
+        retângulo, num círculo de obstáculo ou no `topleft` de uma
+        sobreposição, aperte F4 e a mudança aparece embaixo dele.
 
         A cena é preservada pelo ÍNDICE, não pela referência ao dicionário:
         build_scenes() devolve dicionários NOVOS, e guardar a referência antiga
@@ -843,10 +1053,13 @@ class TutorialPhase:
     def _clamp_into_walkable(self):
         """Traz o corpo para dentro da área caminhável, se ele ficou fora.
 
-        Existe por causa do refresh(): aumentar o raio, ou encolher o
-        `walkable`, deixaria o corpo preso dentro de uma parede que acabou de
-        aparecer. A busca vai em direção ao centro, em passos crescentes — o
-        mais perto possível do ponto original, que é onde o jogador olhava.
+        Serve de rede de segurança: um `spawn` mal configurado, um raio
+        aumentado no F4, ou um CÍRCULO de obstáculo novo em cima do ponto de
+        nascimento deixariam o corpo preso. A busca vai em direção ao centro,
+        em passos crescentes — o mais perto possível do ponto original.
+
+        ATENÇÃO: se isto está corrigindo o spawn com frequência, o valor no
+        tutorial_scenes.py está errado. O correto é nascer num ponto válido.
         """
         if not self._blocked(self.player_pos):
             return
@@ -875,7 +1088,12 @@ class TutorialPhase:
     # Cena
     # ------------------------------------------------------------------
     def _enter_scene(self, index, spawn_pos=None):
-        """Carrega uma cena e posiciona o personagem."""
+        """Carrega uma cena e posiciona o personagem.
+
+        SEMPRE tranca as saídas: como a porta de volta pode estar centrada no
+        spawn, sem a trava o primeiro `_check_exits()` devolveria a cena
+        anterior e a fase entraria em pingue-pongue.
+        """
         if not self.scenes:
             return
 
@@ -889,9 +1107,9 @@ class TutorialPhase:
         self.moving = False
         self._walk_timer = 0.0
         self._scene_time = 0.0
+        self._exits_locked = True
 
-        # O spawn pode ter ficado fora da área (arte nova, raio maior). Corrige
-        # na entrada em vez de deixar o personagem travado na primeira parede.
+        # Rede de segurança, não conserto: o spawn deve ser válido por si.
         self._clamp_into_walkable()
 
     def scene_key(self):
@@ -953,8 +1171,8 @@ class TutorialPhase:
         comportamento esperado em jogo top-down.
 
         Com corpo circular, a resolução por eixo é o que produz o deslizamento
-        natural: empurrar só em X preserva o Y já validado, então a quina não
-        segura o movimento.
+        natural em volta de um obstáculo REDONDO: empurrar só em X preserva o Y
+        já validado, então a árvore não segura o movimento de frente.
         """
         keys = pygame.key.get_pressed()
 
@@ -968,8 +1186,7 @@ class TutorialPhase:
         self.moving = bool(horizontal or vertical)
         if not self.moving:
             # Zera o timer da caminhada. Sem isto, o próximo passo começaria no
-            # meio da animação em vez do primeiro quadro — o que fazia parecer
-            # que ele "arrancava" no meio do ciclo.
+            # meio da animação em vez do primeiro quadro.
             self._walk_timer = 0.0
             return
 
@@ -1007,10 +1224,39 @@ class TutorialPhase:
     # ------------------------------------------------------------------
     # Portas e fim de fase
     # ------------------------------------------------------------------
+    def _inside_any_exit(self, cx, cy, radius):
+        """True se o corpo encosta em ALGUMA saída (porta ou zona final).
+
+        Usado só pela trava de entrada. Não dispara nada: apenas informa se o
+        personagem ainda está sobre uma saída — e enquanto estiver, as saídas
+        seguem inertes.
+        """
+        for door in self.scene.get("doors", ()):
+            if _circle_hits_rect(cx, cy, radius, door["rect"]):
+                return True
+
+        finish = self.scene.get("finish")
+        if finish and _circle_hits_rect(cx, cy, radius, finish["rect"]):
+            return True
+
+        return False
+
     def _check_exits(self):
-        """Verifica portas e a zona final contra o CÍRCULO do personagem."""
+        """Verifica as portas (ida e volta) e a zona final.
+
+        A TRAVA DE ENTRADA vem primeiro, e é o que impede o pingue-pongue: ao
+        carregar uma cena, as saídas ficam inertes até o personagem sair de
+        todos os retângulos de saída.
+
+        As portas são testadas na ordem da tupla, e a de IDA vem primeiro.
+        """
         radius = self._radius()
         cx, cy = self.player_pos
+
+        if self._exits_locked:
+            if self._inside_any_exit(cx, cy, radius):
+                return
+            self._exits_locked = False
 
         for door in self.scene.get("doors", ()):
             if _circle_hits_rect(cx, cy, radius, door["rect"]):
@@ -1039,10 +1285,25 @@ class TutorialPhase:
     # Desenho
     # ------------------------------------------------------------------
     def draw(self, surface):
-        """Desenha fundo, saídas, personagem, debug, narração e fade."""
+        """Desenha a cena na ordem correta de camadas.
+
+        1. fundo
+        2. personagem
+        3. SOBREPOSIÇÕES (telhado, copa) — por cima do personagem
+        4. marcadores de saída — por cima de tudo do mundo, porque são aviso
+        5. depuração (F1)
+        6. narração
+        7. fade
+
+        A posição das sobreposições em 3 é o motivo de existirem: elas precisam
+        cobrir o Caleb para ele passar POR TRÁS do telhado e da árvore. Os
+        marcadores em 4 vêm depois de propósito — aviso de interface não pode
+        ser escondido por cenário.
+        """
         self._draw_background(surface)
-        self._draw_exit_markers(surface)
         self._draw_player(surface)
+        self._draw_overlays(surface)
+        self._draw_exit_markers(surface)
 
         if self.show_debug:
             self._draw_debug(surface)
@@ -1073,6 +1334,23 @@ class TutorialPhase:
             pygame.draw.rect(surface, (58, 48, 46), obstacle)
             pygame.draw.rect(surface, (0, 0, 0), obstacle, 2)
 
+        # No placeholder, o obstáculo circular é desenhado como disco: é a única
+        # forma de ver a diferença entre as duas famílias sem arte de fundo.
+        for circle in self.scene.get("circles", ()):
+            pygame.draw.circle(
+                surface,
+                (58, 48, 46),
+                (int(circle[0]), int(circle[1])),
+                int(circle[2]),
+            )
+            pygame.draw.circle(
+                surface,
+                (0, 0, 0),
+                (int(circle[0]), int(circle[1])),
+                int(circle[2]),
+                2,
+            )
+
         title_font = _font(settings.FONT_TITLE_SIZE)
         title = title_font.render(
             self.scene.get("title", ""), True, (220, 220, 220)
@@ -1091,28 +1369,81 @@ class TutorialPhase:
             note, note.get_rect(center=(settings.WINDOW_WIDTH // 2, 132))
         )
 
-    def _draw_exit_markers(self, surface):
-        """Brilho e seta na saída da cena atual.
+    def _overlay_rect(self, entry, image):
+        """Retângulo onde a sobreposição é desenhada.
 
-        Sem isso o jogador não tem como saber onde a sala termina: a porta é
-        uma faixa invisível na arte. O marcador aparece quando ele se aproxima
-        e some durante o fade.
+        `center` tem prioridade sobre `topleft`; sem nenhum dos dois, o canto
+        superior esquerdo é (0, 0).
+        """
+        rect = image.get_rect()
+
+        center = entry.get("center")
+        if center is not None:
+            rect.center = (int(round(center[0])), int(round(center[1])))
+            return rect
+
+        topleft = entry.get("topleft", (0, 0))
+        rect.topleft = (int(round(topleft[0])), int(round(topleft[1])))
+        return rect
+
+    def _draw_overlays(self, surface):
+        """Desenha telhado, copa e afins POR CIMA do personagem.
+
+        Não colide e não bloqueia: é arte pura. O que esconde o personagem é a
+        ordem de desenho, não a geometria.
+
+        O FATOR DO FUNDO é calculado uma vez por frame (fica em cache por
+        caminho e tamanho) e passado a cada sobreposição. É ele que garante que
+        o telhado cresça na mesma proporção do cenário.
+        """
+        overlays = self.scene.get("overlays", ())
+        if not overlays:
+            return
+
+        bg_factor = _background_factor(
+            self.scene.get("background", ()), surface.get_size()
+        )
+
+        for entry in overlays:
+            image = _load_overlay(entry, bg_factor)
+            if image is None:
+                continue
+
+            rect = self._overlay_rect(entry, image)
+            surface.blit(image, rect)
+
+            # Contorno no F1: sem ele não há como saber onde a arte caiu sem
+            # ficar adivinhando coordenada.
+            if self.show_debug:
+                pygame.draw.rect(surface, settings.MAGENTA, rect, 1)
+
+    def _draw_exit_markers(self, surface):
+        """Brilho e seta nas saídas da cena atual.
+
+        Desenhado DEPOIS das sobreposições: o aviso precisa ficar legível mesmo
+        quando um telhado cobre aquela parte da rua.
+
+        A COR IDENTIFICA A FUNÇÃO: amarelo avança, CIANO volta, vermelho
+        encerra a fase.
         """
         if self.fade > 0.5:
             return
 
-        targets = [door["rect"] for door in self.scene.get("doors", ())]
+        targets = []
+
+        for door in self.scene.get("doors", ()):
+            targets.append((door["rect"], bool(door.get("back")), False))
 
         finish = self.scene.get("finish")
         if finish:
-            targets.append(finish["rect"])
+            targets.append((finish["rect"], False, True))
 
         if not targets:
             return
 
         pulse = 0.5 + 0.5 * math.sin(self._scene_time * 4.0)
 
-        for rect in targets:
+        for rect, is_back, is_finish in targets:
             distance = math.hypot(
                 rect.centerx - self.player_pos[0],
                 rect.centery - self.player_pos[1],
@@ -1124,8 +1455,15 @@ class TutorialPhase:
             nearness = 1.0 - (distance / _EXIT_MARK_RADIUS)
             alpha = max(0, min(255, int(60 + 140 * nearness * pulse)))
 
+            if is_finish:
+                color = settings.TUTORIAL_DEBUG_FINISH_COLOR
+            elif is_back:
+                color = _BACK_DOOR_COLOR
+            else:
+                color = settings.TUTORIAL_DEBUG_DOOR_COLOR
+
             marker = pygame.Surface(rect.size, pygame.SRCALPHA)
-            marker.fill((*settings.TUTORIAL_DEBUG_DOOR_COLOR, alpha))
+            marker.fill((*color, alpha))
             surface.blit(marker, rect)
 
             size = 16
@@ -1142,12 +1480,7 @@ class TutorialPhase:
             surface.blit(arrow, arrow.get_rect(center=rect.center))
 
     def _current_kind(self):
-        """Qual animação toca agora: "walk" se move, "idle" se está parado.
-
-        É a peça que faltava. Antes o código só conhecia `walk` e, ao parar,
-        fixava o índice em 0 — mostrando o primeiro quadro da caminhada para
-        sempre. A escolha por estado é o que faz o repouso existir.
-        """
+        """Qual animação toca agora: "walk" se move, "idle" se está parado."""
         return "walk" if self.moving else "idle"
 
     def _draw_player(self, surface):
@@ -1156,9 +1489,6 @@ class TutorialPhase:
         O sprite é ancorado pelo PÉ (midbottom) no FUNDO DO CÍRCULO de colisão.
         Assim, mudar o raio ou a escala deixa o personagem maior ou menor sem
         tirar o pé do chão.
-
-        A animação vem de _current_kind(): caminhada em movimento, repouso
-        parado. As duas são carregadas separadamente e ficam em cache próprio.
         """
         feet_x, feet_y = self._feet_position()
 
@@ -1192,9 +1522,7 @@ class TutorialPhase:
     def _draw_player_placeholder(self, surface, feet_x, feet_y):
         """Figura simples, na cor do personagem.
 
-        Só aparece quando NENHUM sprite foi encontrado em nenhuma direção. Com
-        a tabela _SPRITE_FALLBACKS e a reserva cruzada, isso significa que não
-        há arte nenhuma do Caleb nas pastas procuradas.
+        Só aparece quando NENHUM sprite foi encontrado em nenhuma direção.
         """
         radius = self._radius()
         width = max(6, int(round(radius * 2)))
@@ -1229,11 +1557,20 @@ class TutorialPhase:
         )
 
     def _draw_debug(self, surface):
-        """F1: área caminhável, obstáculos, portas, zona final, corpo e sprites.
+        """F1: área caminhável, obstáculos, portas, zona final, sobreposições
+        e corpo de colisão.
 
-        O CÍRCULO do corpo é desenhado em branco: é o que se ajusta em
-        TUTORIAL_PLAYER_RADIUS, e ver o tamanho dele sobre a arte é a única
-        forma honesta de calibrar.
+        LEGENDA DAS CORES
+          verde   -> área caminhável e obstáculos RETANGULARES
+          CIANO   -> obstáculos CIRCULARES (traço de círculo)
+          amarelo -> porta de IDA
+          ciano   -> porta de VOLTA (faixa preenchida, forma diferente)
+          vermelho-> zona final
+          magenta -> área ocupada por telhado/copa
+          branco  -> círculo do corpo do Caleb
+
+        Ciano aparece duas vezes (obstáculo circular e porta de volta) porque
+        são formas distintas: um é contorno de roda, o outro é faixa preenchida.
         """
         walkable = self.scene.get("walkable")
         if walkable is not None:
@@ -1246,10 +1583,24 @@ class TutorialPhase:
                 surface, settings.TUTORIAL_DEBUG_COLOR, obstacle, 2
             )
 
-        for door in self.scene.get("doors", ()):
-            pygame.draw.rect(
-                surface, settings.TUTORIAL_DEBUG_DOOR_COLOR, door["rect"], 2
+        # Obstáculos CIRCULARES: contorno do raio declarado na cena. É este
+        # círculo que precisa abraçar a casca do tronco, não a caixa do sprite.
+        for circle in self.scene.get("circles", ()):
+            pygame.draw.circle(
+                surface,
+                _CIRCLE_DEBUG_COLOR,
+                (int(circle[0]), int(circle[1])),
+                int(circle[2]),
+                2,
             )
+
+        for door in self.scene.get("doors", ()):
+            color = (
+                _BACK_DOOR_COLOR
+                if door.get("back")
+                else settings.TUTORIAL_DEBUG_DOOR_COLOR
+            )
+            pygame.draw.rect(surface, color, door["rect"], 2)
 
         finish = self.scene.get("finish")
         if finish:
@@ -1268,21 +1619,31 @@ class TutorialPhase:
 
         info_font = _font(settings.FONT_SMALL_SIZE)
 
+        overlays = len(self.scene.get("overlays", ()))
+        circles = len(self.scene.get("circles", ()))
+        lock = "portas travadas" if self._exits_locked else "portas ativas"
+        bg_factor = _background_factor(
+            self.scene.get("background", ()), surface.get_size()
+        )
+        overlay_mult = getattr(settings, "TUTORIAL_OVERLAY_SCALE", 1.0)
+
         label = (
             f"cena {self.index + 1}/{len(self.scenes)}  "
             f"[{self.scene_key()}]  "
             f"pos ({int(self.player_pos[0])}, {int(self.player_pos[1])})  "
             f"raio {self._radius():.0f}  "
             f"olhando {self.facing}  "
-            f"anim {self._current_kind()}"
+            f"anim {self._current_kind()}  "
+            f"circ {circles}  "
+            f"overlays {overlays}  "
+            f"fundo x{bg_factor:.2f} (art x{overlay_mult:.2f})  "
+            f"{lock}"
         )
         image = info_font.render(label, True, settings.WHITE)
         surface.blit(
             image, (settings.HUD_MARGIN_X, settings.WINDOW_HEIGHT - 48)
         )
 
-        # Diagnóstico do sprite: quadros de walk e idle por direção, com marca
-        # de reserva e de espelho.
         status = player_sprite_status()
         color = (150, 255, 150) if "AUSENTE" not in status else (255, 140, 140)
         image = info_font.render(status, True, color)
@@ -1344,7 +1705,11 @@ class TutorialPhase:
             )
 
     def _exit_hint(self):
-        """Texto curto da saída da cena atual."""
+        """Texto curto da saída principal da cena atual.
+
+        Sempre aponta para ADIANTE — usa doors[0], que por contrato é a porta de
+        ida. No ônibus a zona final tem prioridade, para a dica ser "sentar".
+        """
         finish = self.scene.get("finish")
         if finish and finish.get("hint"):
             return f"Vá até o fim da sala para {finish['hint']}"

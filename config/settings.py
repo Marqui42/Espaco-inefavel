@@ -434,6 +434,24 @@ TUTORIAL_BACK_LABEL = "Voltar"
 TUTORIAL_NEXT_LABEL = "Continuar"
 TUTORIAL_FINISH_LABEL = "Começar"
 
+# --- SOBREPOSIÇÕES (telhado, copa de árvore) ---------------------------
+# MULTIPLICADOR sobre o FATOR DO FUNDO da cena, não um fator absoluto.
+#
+# POR QUE NÃO UM FATOR FIXO: cada cena tem o seu próprio fator de ampliação,
+# calculado pelo tamanho NATIVO da arte do fundo (com "height", é
+# 720 / altura_nativa). Um valor absoluto copiado do quarto (4.615) só funciona
+# no quarto — na rua, cujo fundo tem outra resolução, ele amplia a sobreposição
+# demais e o telhado cobre a tela inteira. Era esse o bug.
+#
+# Com 1.0, a sobreposição é ampliada pelo MESMO fator do fundo: a proporção
+# entre telhado, copa e rua fica igual à da arte original, sempre.
+#
+# Use valores menores para encolher de propósito:
+#   1.0  -> proporção da arte (padrão)
+#   0.5  -> metade do proporcional
+#   0.75 -> três quartos
+TUTORIAL_OVERLAY_SCALE = 1
+
 # ---------------------------------------------------------------------------
 # Menu de seleção de personagem (T14) — SEGUNDO menu
 # ---------------------------------------------------------------------------
