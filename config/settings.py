@@ -591,7 +591,7 @@ ZOOM_STEP = 0.25
 # Jogador (sprites, placeholder e posição inicial)
 # ---------------------------------------------------------------------------
 PLAYER_START_OFFSET_Y = 96
-PLAYER_START_POS = (ROBOT_POS[0], ROBOT_POS[1] + PLAYER_START_OFFSET_Y)
+PLAYER_START_POS = (1290, 650)
 
 PLAYER_BLINK_FRAME_SECONDS = 0.12
 
@@ -963,3 +963,51 @@ TUTORIAL_SHOT_RADIUS = 5.0          # raio do projétil
 TUTORIAL_SHOT_LIFETIME = 1.4        # segundos até o projétil expirar
 TUTORIAL_SHOT_COOLDOWN = 0.28       # intervalo mínimo entre cliques
 TUTORIAL_TARGET_RADIUS = 22         # raio padrão dos alvos
+
+# --- TELA DE FUNDO DO MENU DE PERSONAGENS --------------------------------
+# Caminho direto para a arte. VENCE qualquer busca por nome.
+# Use quando quiser garantir qual arquivo é usado, sem depender de palpite.
+#
+#   MENU_BG_PATH = r"G:\Programas\Espaco_Inefavel_2.0\espaco-inefavel\assets\sprites\ui\tela_fundo_personagens.png"
+#
+# Deixe None para a busca automática.
+MENU_BG_PATH = None
+
+# Nomes procurados quando MENU_BG_PATH é None. A comparação ignora
+# maiúsculas, separadores e plural — "tela_fundos_personagens.png" casa com
+# "tela_fundo_personagens.png".
+MENU_BG_IMAGE_NAMES = ("tela_fundo_personagens.png",)
+
+# Véu escuro sobre a arte.   0 = arte crua   |   90 = leve (padrão)   |   150 = pesado
+MENU_BG_DIM_ALPHA = 90
+
+# Opacidade dos cartões.   255 = cartão sólido (visual antigo)   |   225 = deixa a arte aparecer
+MENU_CARD_FILL_ALPHA = 225
+
+
+# --- CINEMÁTICA DE ENTRADA: O COMETA -------------------------------------
+# Roda DEPOIS da escolha de personagem e ANTES da run. Quando termina, o
+# estado muda para PLAYING.
+COMETA_DIR = SPRITES_DIR / "ui" / "cometa"
+
+# 22 quadros: cometa_1.png .. cometa_22.png (a contagem começa em 1).
+COMETA_FRAME_COUNT = 22
+
+# Velocidade da animação. 22 quadros a 24 fps = 0,92 s.
+COMETA_FPS = 10.0
+
+# Tempo que o ÚLTIMO quadro fica parado antes do dissolve.
+COMETA_HOLD_SECONDS = 2.0
+
+# Duração do dissolve, revelando a tela do jogo por baixo.
+COMETA_FADE_SECONDS = 1.2
+
+# Fade de entrada do preto, para a cinemática não começar num corte seco.
+# 0.0 = aparece de uma vez.
+COMETA_FADE_IN_SECONDS = 0.20
+
+# Como cada quadro ocupa a tela:
+#   "fit"     arte inteira, com tarja preta nas laterais (padrão)
+#   "cover"   preenche a tela, cortando o excedente
+#   "stretch" estica para 1280x720, distorce
+COMETA_FILL_MODE = "strech"

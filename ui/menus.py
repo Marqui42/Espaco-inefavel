@@ -16,43 +16,85 @@ botões são usados tanto para desenhar quanto para interpretar o clique, então
 a área clicável é exatamente a área desenhada.
 
 --------------------------------------------------------------------------
+A TELA DE FUNDO DO MENU DE PERSONAGENS
+--------------------------------------------------------------------------
+O menu aceita uma arte de fundo de tela inteira.
+
+ORDEM DE RESOLUÇÃO, do mais explícito ao mais tolerante:
+  1. settings.MENU_BG_PATH — caminho direto. Vence tudo. É o caminho de
+     ESCAPE: se precisar garantir qual arquivo é usado, é aqui;
+  2. pastas declaradas em settings (SPRITES_DIR etc.);
+  3. varredura da árvore do projeto, até 5 níveis.
+
+COMO O NOME É COMPARADO — QUATRO NÍVEIS
+O motivo real do arquivo "não ser encontrado" era a GRAFIA do nome: o arquivo
+se chama tela_fundos_personagens.png (com S) e o código procurava
+tela_fundo_personagens.png (sem S). Comparação de texto simples nunca casaria,
+porque a diferença está no meio do nome — nem prefixo resolve.
+
+Por isso a comparação passou a ser por PALAVRAS, não por caractere:
+
+  1. nome exato, sem diferenciar maiúsculas;
+  2. ASSINATURA: as palavras do nome, normalizadas. "tela_fundos_personagens"
+     vira (tela, fundo, personagem) — e "tela_fundo_personagens" vira
+     (tela, fundo, personagem). São iguais;
+  3. SUBCONJUNTO: arquivo cujas palavras contêm todas as pedidas. Pega
+     "tela_fundo_personagens_v2.png" e "tela_fundo_personagens.png.png";
+  4. prefixo, como última rede.
+
+A NORMALIZAÇÃO remove o plural simples: "fundos" -> "fundo",
+"personagens" -> "personagem". É o que faz 2 e 3 funcionarem.
+
+DIAGNÓSTICO NO CONSOLE — agora com a LISTA de arquivos disponíveis
+Quando nada casa, o console mostra o que EXISTE nas pastas candidatas:
+
+    [menus] fundo do menu NAO encontrado: tela_fundo_personagens.png
+    [menus] arquivos de imagem disponiveis (7):
+      assets/sprites/ui/fundo.png
+      assets/sprites/ui/tela_fundo.png
+      assets/sprites/ui/tela_fundos_personagens.png
+      ...
+
+Assim o nome real aparece na tela, em vez de você ter que adivinhar. Quando
+acha, também avisa qual arquivo escolheu.
+
+QUANDO NADA É ACHADO, a varredura se repete a cada 2 segundos. Você salva o
+PNG com o jogo aberto e a arte aparece sem reiniciar.
+
+DUAS CAMADAS SOBRE A ARTE, ambas por legibilidade:
+  - VÉU (MENU_BG_DIM_ALPHA): escurece a imagem. Texto claro sobre arte clara é
+    ilegível.
+  - CARTÕES TRANSLÚCIDOS (MENU_CARD_FILL_ALPHA): cartão 100% opaco esconderia
+    a arte quase toda.
+
+Os dois aceitam o extremo antigo: 0 no véu e 255 nos cartões devolvem o visual
+de antes da arte existir.
+
+--------------------------------------------------------------------------
 PERSONAGENS BLOQUEADOS
 --------------------------------------------------------------------------
 Um personagem bloqueado CONTINUA aparecendo no menu, com o cadeado e o
-requisito ("Onda 20"). Ele é propaganda do que vem: é a informação que motiva
-a próxima run. Esconder o cartão esconderia a própria recompensa.
+requisito ("Onda 20"). Ele é propaganda do que vem.
 
 A REGRA de quem está liberado NÃO mora aqui. Ela mora em
 systems/unlock_system.py, e quem a aplica é o MenuState, em _start_game().
 Este módulo só DESENHA o que recebe no parâmetro `unlocked`.
 
-POR QUE ASSIM: ui/menus.py é geometria e pintura. Se a regra de bloqueio
-estivesse aqui, ela ficaria duplicada entre o desenho e a validação, e as duas
-cópias divergiriam — o clássico caso do cartão que parece liberado e recusa o
-clique.
-
-COMPATIBILIDADE: `unlocked=None` significa "ninguém bloqueado", que é o
-comportamento antigo. Assim este arquivo funciona mesmo antes de o
-state_manager passar a lista.
+COMPATIBILIDADE: `unlocked=None` significa "ninguém bloqueado".
 
 --------------------------------------------------------------------------
 DUAS TELAS DE FIM: DERROTA E VITÓRIA
 --------------------------------------------------------------------------
-draw_game_over() e draw_game_won() compartilham o MESMO layout: título, caixa
-de estatísticas, dois botões. A diferença é a cor e o texto do título, e uma
-linha extra de fecho na vitória.
+draw_game_over() e draw_game_won() compartilham o MESMO layout. A diferença é a
+cor e o texto do título, e uma linha extra de fecho na vitória.
 
 POR QUE COMPARTILHAM O LAYOUT: as duas telas fazem a mesma pergunta ("quer
-jogar de novo?"), e o jogador chega nelas do mesmo jeito. Mudar a posição dos
-botões entre as duas obrigaria a reaprender onde clicar no momento mais
-emocional da partida.
-
-A geometria dos botões tem funções próprias (gamewon_*_button_rect) porque o
-state_manager as usa para ler o clique. Elas devolvem as MESMAS coordenadas
-das de derrota — nomes diferentes, posição igual.
+jogar de novo?"), e o jogador chega nelas do mesmo jeito.
 """
 
 import math
+import re
+from pathlib import Path
 
 import pygame
 
@@ -80,11 +122,42 @@ _DEFAULT_UNLOCK_WAVE = 1
 # Cor do título da vitória. Verde de conclusão, distinto do vermelho de derrota.
 _WIN_COLOR = (110, 210, 130)
 
+# Reservas, usadas se settings não definir os valores.
+_DEFAULT_BG_NAMES = ("tela_fundo_personagens.png",)
+_DEFAULT_BG_DIM_ALPHA = 90
+_DEFAULT_CARD_FILL_ALPHA = 225
+
+# Extensões aceitas na varredura. Restringir evita casar com um .txt ou .py de
+# nome parecido.
+_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".webp"})
+
+# Profundidade máxima da varredura.
+_MAX_SEARCH_DEPTH = 5
+
+# Pastas que nunca contêm arte e só custam tempo para percorrer.
+_SKIP_DIRS = frozenset(
+    {
+        "__pycache__", ".git", ".idea", ".vscode", "venv", ".venv",
+        "env", "build", "dist", "saves", "node_modules",
+    }
+)
+
+# Intervalo de nova tentativa quando a busca não acha nada, em milissegundos.
+_RETRY_INTERVAL_MS = 2000
+
+# Quantos arquivos listar no diagnóstico de "não encontrei".
+_MAX_LISTING = 25
+
 _CENTER_X = settings.WINDOW_WIDTH // 2
 _CENTER_Y = settings.WINDOW_HEIGHT // 2
 
 _FONT_CACHE = {}
 _PORTRAIT_CACHE = {}
+_BG_CACHE = {}
+
+# Cache do CAMINHO encontrado, separado do cache da IMAGEM escalada.
+#   {"path": Path ou None, "checked_at": ticks}
+_BG_PATH_CACHE = {"path": None, "checked_at": -_RETRY_INTERVAL_MS}
 
 
 # ---------------------------------------------------------------------------
@@ -134,6 +207,579 @@ def _draw_button(surface, rect, label, highlighted=False):
     return rect
 
 
+def _draw_panel(surface, rect, color, radius, alpha=255):
+    """Preenche um retângulo arredondado, opaco ou translúcido.
+
+    `alpha >= 255` desenha direto na superfície de destino — o caminho rápido,
+    e o visual antigo. Abaixo disso, o preenchimento vai para uma camada
+    própria, porque pygame.draw.rect NÃO aceita transparência: desenhar com
+    uma cor RGBA na superfície de destino simplesmente ignora o alfa.
+    """
+    alpha = max(0, min(255, int(alpha)))
+
+    if alpha <= 0:
+        return
+    if alpha >= 255:
+        pygame.draw.rect(surface, color, rect, border_radius=radius)
+        return
+
+    layer = pygame.Surface(rect.size, pygame.SRCALPHA)
+    pygame.draw.rect(
+        layer,
+        (color[0], color[1], color[2], alpha),
+        pygame.Rect(0, 0, rect.width, rect.height),
+        border_radius=radius,
+    )
+    surface.blit(layer, rect.topleft)
+
+
+# ---------------------------------------------------------------------------
+# Tela de fundo do menu — assinatura de nome
+# ---------------------------------------------------------------------------
+def _singular(word):
+    """Remove o plural simples de uma palavra: 'fundos' -> 'fundo'.
+
+    Só o 's' final, e só em palavras com mais de três letras. Não é uma
+    biblioteca de morfologia: é o suficiente para "fundos"/"fundo" e
+    "personagens"/"personagem", que são os plurais reais deste projeto.
+
+    Palavras terminadas em 'es' perdem só o 's' — "personagens" vira
+    "personagen", e não "personagem". Por isso há o caso seguinte.
+    """
+    word = word.lower()
+    if len(word) <= 3:
+        return word
+    if word.endswith("es") and len(word) > 4:
+        return word[:-2]
+    if word.endswith("s"):
+        return word[:-1]
+    return word
+
+
+def _signature_from_stem(stem):
+    """Assinatura de um nome, a partir do radical (sem extensão).
+
+    Quebra em palavras por qualquer separador e normaliza cada uma. É esta
+    função que faz "tela_fundos_personagens" e "tela_fundo_personagens"
+    produzirem a MESMA assinatura — e é isso que resolve o nome com S.
+    """
+    parts = re.split(r"[^a-z0-9]+", stem.lower())
+    return tuple(_singular(part) for part in parts if part)
+
+
+def _signature(name):
+    """Assinatura de um nome de arquivo completo."""
+    try:
+        stem = Path(name).stem
+    except (TypeError, ValueError):
+        return ()
+    return _signature_from_stem(stem)
+
+
+def _bg_names():
+    """Nomes de arquivo candidatos para a arte de fundo."""
+    names = getattr(settings, "MENU_BG_IMAGE_NAMES", None)
+    if not isinstance(names, (tuple, list)) or not names:
+        return _DEFAULT_BG_NAMES
+    return tuple(name for name in names if isinstance(name, str) and name)
+
+
+def _wanted_signatures(names):
+    """Assinaturas pedidas, sem repetição."""
+    signatures = []
+    for name in names:
+        sig = _signature(name)
+        if sig and sig not in signatures:
+            signatures.append(sig)
+    return tuple(signatures)
+
+
+# ---------------------------------------------------------------------------
+# Tela de fundo do menu — resolução do arquivo
+# ---------------------------------------------------------------------------
+def _settings_path():
+    """Caminho direto de settings.MENU_BG_PATH, ou None.
+
+    Aceita caminho absoluto, relativo à raiz do projeto ou ao diretório atual.
+    Este é o caminho de ESCAPE: apontar aqui resolve sem depender de varredura.
+    """
+    configured = getattr(settings, "MENU_BG_PATH", None)
+    if not configured:
+        return None
+
+    try:
+        path = Path(configured)
+    except (TypeError, ValueError):
+        print(f"[menus] MENU_BG_PATH invalido: {configured!r}")
+        return None
+
+    candidates = [path]
+
+    if not path.is_absolute():
+        base = getattr(settings, "BASE_DIR", None)
+        if base is not None:
+            try:
+                candidates.append(Path(base) / path)
+            except TypeError:
+                pass
+        try:
+            candidates.append(Path(__file__).resolve().parent.parent / path)
+        except (NameError, OSError, ValueError):
+            pass
+
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+
+    print(f"[menus] MENU_BG_PATH definido mas o arquivo nao existe: {configured}")
+    return None
+
+
+def _search_roots():
+    """Raízes de onde a varredura começa, em ordem de preferência.
+
+    Todas por `getattr`: uma pasta ausente em settings simplesmente não entra
+    na lista. A raiz do projeto é derivada de DOIS jeitos — settings.BASE_DIR e
+    a posição deste arquivo —, então a varredura funciona mesmo que settings
+    não declare nada.
+    """
+    roots = []
+
+    base = getattr(settings, "BASE_DIR", None)
+    if base is not None:
+        try:
+            roots.append(Path(base))
+        except TypeError:
+            pass
+
+    # ui/menus.py -> ui/ -> raiz do projeto
+    try:
+        here = Path(__file__).resolve()
+        roots.append(here.parent.parent)
+        roots.append(here.parent)
+    except (NameError, OSError, ValueError):
+        pass
+
+    for name in (
+        "SPRITES_DIR",
+        "SPRITES_UI_DIR",
+        "TUTORIAL_SCENE_DIR",
+        "SPRITES_PLAYER",
+        "MENU_BG_DIR",
+    ):
+        folder = getattr(settings, name, None)
+        if folder is None:
+            continue
+        try:
+            path = Path(folder)
+        except TypeError:
+            continue
+        roots.append(path)
+        roots.append(path.parent)
+
+    unique = []
+    for root in roots:
+        try:
+            if root in unique or not root.is_dir():
+                continue
+        except OSError:
+            continue
+        unique.append(root)
+
+    return unique
+
+
+def _explicit_folders():
+    """Pastas declaradas explicitamente em settings, em ordem de preferência."""
+    folders = []
+    for name in (
+        "MENU_BG_DIR",
+        "SPRITES_UI_DIR",
+        "TUTORIAL_SCENE_DIR",
+        "SPRITES_DIR",
+    ):
+        folder = getattr(settings, name, None)
+        if folder is not None and folder not in folders:
+            folders.append(folder)
+    return folders
+
+
+def _score_entry(entry, names, signatures):
+    """Pontua o quanto um arquivo combina com os nomes pedidos.
+
+    MAIOR É MELHOR; 0 significa "não serve". A escala é deliberadamente
+    espaçada para os níveis não competirem entre si:
+
+        100  nome exato, sem diferenciar maiúsculas
+         80  assinatura das palavras idêntica em quantidade e conteúdo
+         60  as palavras pedidas aparecem, na ordem, entre as do arquivo
+         40  o nome do arquivo começa pelo radical pedido
+
+    O nível 80 é o que resolve "tela_fundos_personagens.png": mesmas palavras
+    de "tela_fundo_personagens.png", depois da normalização do plural.
+    """
+    try:
+        if not entry.is_file():
+            return 0
+    except OSError:
+        return 0
+
+    lowered = entry.name.lower()
+
+    if lowered in {name.lower() for name in names}:
+        return 100
+
+    try:
+        if entry.suffix.lower() not in _IMAGE_SUFFIXES:
+            return 0
+        stem = entry.stem
+    except (AttributeError, ValueError):
+        return 0
+
+    file_sig = _signature_from_stem(stem)
+    if not file_sig:
+        return 0
+
+    for sig in signatures:
+        if file_sig == sig:
+            return 80
+
+    for sig in signatures:
+        if len(sig) > 1 and _contains_run(file_sig, sig):
+            return 60
+
+    for name in names:
+        try:
+            stem_lower = Path(name).stem.lower()
+        except (TypeError, ValueError):
+            continue
+        if stem_lower and lowered.startswith(stem_lower):
+            return 40
+
+    return 0
+
+
+def _contains_run(haystack, needle):
+    """True se `needle` aparece como sequência contínua dentro de `haystack`."""
+    if not needle or len(needle) > len(haystack):
+        return False
+    start = 0
+    limit = len(haystack) - len(needle) + 1
+    while start < limit:
+        if haystack[start:start + len(needle)] == needle:
+            return True
+        start += 1
+    return False
+
+
+def _best_in_folder(folder, names, signatures):
+    """Melhor arquivo de uma pasta, ou None. Empate resolve pelo nome."""
+    try:
+        entries = sorted(folder.iterdir())
+    except (OSError, PermissionError):
+        return None
+
+    best = None
+    best_score = 0
+
+    for entry in entries:
+        score = _score_entry(entry, names, signatures)
+        if score > best_score:
+            best_score = score
+            best = entry
+            if score >= 100:
+                break
+
+    return best
+
+
+def _walk_best(root, names, signatures):
+    """Varre a árvore e devolve o melhor arquivo encontrado, ou None.
+
+    NÍVEL EXATO VENCE: se em qualquer ponto da árvore aparecer um nome exato
+    (score 100), a varredura para na hora. Sem isso, um "tela_fundo.png"
+    encontrado no nível 1 roubaria o lugar do arquivo bom no nível 4.
+    """
+    best = None
+    best_score = 0
+    current = [root]
+
+    for _ in range(_MAX_SEARCH_DEPTH):
+        if not current:
+            break
+
+        following = []
+
+        for folder in current:
+            try:
+                entries = sorted(folder.iterdir())
+            except (OSError, PermissionError):
+                continue
+
+            for entry in entries:
+                try:
+                    if entry.is_file():
+                        score = _score_entry(entry, names, signatures)
+                        if score > best_score:
+                            best_score = score
+                            best = entry
+                            if score >= 100:
+                                return best
+                        continue
+
+                    if entry.is_dir():
+                        if entry.name.lower() in _SKIP_DIRS:
+                            continue
+                        following.append(entry)
+                except OSError:
+                    continue
+
+        current = following
+
+    return best
+
+
+def _list_images():
+    """Lista legível dos arquivos de imagem nas pastas candidatas.
+
+    Serve ao diagnóstico. Sem ela, o console só sabia dizer "não achei", e o
+    nome real do arquivo ficava invisível — foi exatamente o que travou a
+    correção do tela_fundos_personagens.png.
+    """
+    found = []
+    roots = _explicit_folders() or _search_roots()
+
+    for folder in roots[:3]:
+        try:
+            if not folder.is_dir():
+                continue
+        except OSError:
+            continue
+
+        try:
+            entries = sorted(folder.iterdir())
+        except (OSError, PermissionError):
+            continue
+
+        for entry in entries:
+            try:
+                if not entry.is_file():
+                    continue
+                if entry.suffix.lower() not in _IMAGE_SUFFIXES:
+                    continue
+            except (AttributeError, OSError):
+                continue
+
+            try:
+                found.append(str(entry))
+            except (TypeError, ValueError):
+                continue
+
+            if len(found) >= _MAX_LISTING:
+                return found
+
+    return found
+
+
+def background_path(force=False):
+    """Caminho do arquivo de fundo, ou None se não existir.
+
+    `force=True` refaz a busca ignorando o cache — útil no console, logo depois
+    de salvar o PNG com o jogo aberto.
+
+    QUANDO NADA É ACHADO, a busca é repetida a cada _RETRY_INTERVAL_MS. Custoso
+    porém raro, e evita o pior cenário: você salva a arte, olha o menu e
+    continua vendo a cor lisa porque o "não achei" ficou em cache para sempre.
+    """
+    cached = _BG_PATH_CACHE.get("path")
+    if cached is not None and not force:
+        try:
+            if cached.is_file():
+                return cached
+        except OSError:
+            pass
+        _BG_PATH_CACHE["path"] = None
+
+    now = pygame.time.get_ticks()
+    if not force and now - _BG_PATH_CACHE["checked_at"] < _RETRY_INTERVAL_MS:
+        return _BG_PATH_CACHE["path"]
+
+    _BG_PATH_CACHE["checked_at"] = now
+
+    names = _bg_names()
+    signatures = _wanted_signatures(names)
+
+    # Nível 1: caminho direto de settings. Vence tudo.
+    found = _settings_path()
+
+    # Nível 2: pastas explícitas de settings.
+    if found is None:
+        best = None
+        best_score = 0
+        for folder in _explicit_folders():
+            try:
+                if not Path(folder).is_dir():
+                    continue
+            except OSError:
+                continue
+            candidate = _best_in_folder(Path(folder), names, signatures)
+            if candidate is None:
+                continue
+            score = _score_entry(candidate, names, signatures)
+            if score > best_score:
+                best = candidate
+                best_score = score
+        found = best
+
+    # Nível 3: varredura da árvore do projeto.
+    if found is None:
+        for root in _search_roots():
+            candidate = _walk_best(root, names, signatures)
+            if candidate is not None:
+                found = candidate
+                break
+
+    _BG_PATH_CACHE["path"] = found
+
+    if found is None:
+        try:
+            roots = ", ".join(str(root) for root in _search_roots())
+        except Exception:
+            roots = "?"
+        print(
+            f"[menus] fundo do menu NAO encontrado: {', '.join(names)}"
+        )
+        print(f"[menus] procurei em: {roots}")
+
+        available = _list_images()
+        if available:
+            print(f"[menus] arquivos de imagem disponiveis ({len(available)}):")
+            for item in available:
+                print(f"[menus]   {item}")
+            print(
+                "[menus] ajuste MENU_BG_IMAGE_NAMES para o nome exato acima, "
+                "ou aponte MENU_BG_PATH para o caminho completo."
+            )
+        else:
+            print(
+                "[menus] nenhum arquivo de imagem nas pastas candidatas — "
+                "confira se o PNG esta dentro da pasta do projeto."
+            )
+    else:
+        print(f"[menus] fundo do menu: {found}")
+
+    return found
+
+
+def clear_background_cache():
+    """Descarta o cache do caminho e da imagem. Chamado no F4 se você quiser."""
+    _BG_PATH_CACHE["path"] = None
+    _BG_PATH_CACHE["checked_at"] = -_RETRY_INTERVAL_MS
+    _BG_CACHE.clear()
+
+
+def _load_background(size):
+    """Arte de fundo escalada para o tamanho pedido, ou None.
+
+    O cache é por TAMANHO, não só por caminho: o mesmo arquivo pode ser pedido
+    em resoluções diferentes, e uma imagem escalada não serve para outra.
+    """
+    path = background_path()
+    if path is None:
+        return None
+
+    cache_key = (str(path), tuple(size))
+    if cache_key in _BG_CACHE:
+        return _BG_CACHE[cache_key]
+
+    try:
+        image = pygame.image.load(str(path))
+    except (pygame.error, OSError) as error:
+        print(f"[menus] falha ao abrir o fundo {path}: {error}")
+        _BG_CACHE[cache_key] = None
+        return None
+
+    try:
+        image = image.convert_alpha()
+    except pygame.error:
+        # Sem display inicializado: a imagem original ainda é utilizável.
+        pass
+
+    # Só escala quando o tamanho difere. Para uma arte já desenhada em
+    # 1280x720, este ramo nunca roda e não há perda de nitidez.
+    if image.get_size() != tuple(size):
+        try:
+            image = pygame.transform.scale(image, tuple(size))
+        except (pygame.error, ValueError) as error:
+            print(f"[menus] falha ao escalar o fundo: {error}")
+            _BG_CACHE[cache_key] = None
+            return None
+
+    _BG_CACHE[cache_key] = image
+    return image
+
+
+def _bg_dim_alpha():
+    """Alfa do véu sobre a arte, com piso e teto."""
+    try:
+        return max(
+            0,
+            min(
+                255,
+                int(
+                    getattr(settings, "MENU_BG_DIM_ALPHA", _DEFAULT_BG_DIM_ALPHA)
+                ),
+            ),
+        )
+    except (TypeError, ValueError):
+        return _DEFAULT_BG_DIM_ALPHA
+
+
+def _card_fill_alpha():
+    """Alfa do preenchimento dos cartões."""
+    try:
+        return max(
+            0,
+            min(
+                255,
+                int(
+                    getattr(
+                        settings, "MENU_CARD_FILL_ALPHA", _DEFAULT_CARD_FILL_ALPHA
+                    )
+                ),
+            ),
+        )
+    except (TypeError, ValueError):
+        return _DEFAULT_CARD_FILL_ALPHA
+
+
+def _draw_menu_background(surface):
+    """Pinta a arte de fundo, ou a cor lisa quando ela não existe.
+
+    Devolve True quando a arte foi desenhada.
+    """
+    image = _load_background(surface.get_size())
+
+    if image is None:
+        surface.fill(settings.BACKGROUND_COLOR)
+        return False
+
+    surface.blit(image, (0, 0))
+
+    # Véu: garante contraste para título, nomes e status, que são texto claro
+    # desenhado diretamente sobre a arte.
+    dim = _bg_dim_alpha()
+    if dim > 0:
+        overlay = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, dim))
+        surface.blit(overlay, (0, 0))
+
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Desbloqueio (leitura da tabela, para o TEXTO do requisito)
 # ---------------------------------------------------------------------------
@@ -143,7 +789,6 @@ def unlock_wave(key):
     Duplicar aqui a leitura da tabela é intencional: este módulo precisa do
     NÚMERO para escrever "Onda 20" no cartão, e importar systems/unlock_system
     só por causa de uma string criaria uma dependência de ui/ para systems/.
-    A tabela é a mesma, então o número é sempre o mesmo.
     """
     table = getattr(balance, "CHARACTER_UNLOCK_WAVES", None)
     if not isinstance(table, dict):
@@ -339,7 +984,11 @@ def _draw_character_card(surface, index, key, selected, unlocked=True):
 
     `unlocked=False` troca os status pelo cadeado e pelo requisito. A moldura e
     o número continuam iguais: o cartão bloqueado é o MESMO cartão, então ele
-    mantém a posição e a área clicável — navegar até ele continua funcionando.
+    mantém a posição e a área clicável.
+
+    O preenchimento respeita settings.MENU_CARD_FILL_ALPHA: com fundo de arte,
+    um cartão sólido esconderia a imagem. A BORDA continua opaca de propósito —
+    é ela que garante o contraste do cartão contra o fundo.
     """
     rect = character_card_rect(index)
 
@@ -349,7 +998,7 @@ def _draw_character_card(surface, index, key, selected, unlocked=True):
         settings.CARD_SELECTED_LINE_WIDTH if selected else settings.UI_LINE_WIDTH
     )
 
-    pygame.draw.rect(surface, fill, rect, border_radius=settings.UI_BOX_RADIUS)
+    _draw_panel(surface, rect, fill, settings.UI_BOX_RADIUS, _card_fill_alpha())
     pygame.draw.rect(
         surface,
         border,
@@ -553,13 +1202,14 @@ def draw_menu(
 
     `unlocked` é uma lista de booleanos NA ORDEM de CHARACTER_ORDER, montada
     por systems/unlock_system.py a partir do recorde do save. None significa
-    "ninguém bloqueado", que é o comportamento anterior a este sistema.
+    "ninguém bloqueado".
 
     `best_wave` é o recorde, mostrado na linha de dica. Ele NÃO decide nada
-    aqui — quem decide é a lista acima. Receber os dois serve para o menu ser
-    capaz de explicar o estado, não para recalcular a regra.
+    aqui — quem decide é a lista acima.
+
+    A ARTE DE FUNDO entra primeiro, e tudo o mais é desenhado sobre ela.
     """
-    surface.fill(settings.BACKGROUND_COLOR)
+    _draw_menu_background(surface)
 
     _draw_centered_text(
         surface,
@@ -724,8 +1374,7 @@ def draw_game_won(surface, stats):
     """Desenha a tela de VITÓRIA: o chefe final caiu.
 
     Mesmo layout da derrota, com três diferenças deliberadas:
-      1. título em verde, "JOGO GANHO" — a cor é o primeiro sinal, lido antes
-         de qualquer palavra;
+      1. título em verde, "JOGO GANHO" — a cor é o primeiro sinal;
       2. uma linha de fecho abaixo do título, que dá sentido à conquista;
       3. o botão diz "Jogar de novo" em vez de "Reiniciar", porque reiniciar
          sugere repetir uma tentativa que falhou.

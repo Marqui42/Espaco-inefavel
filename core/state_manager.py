@@ -2,22 +2,23 @@
 core/state_manager.py
 Máquina de estados do Espaço Inefável.
 
-Estados (10):
-- TITLE ....... tela de abertura: céu, lua, nuvens animadas e três itens.
-- SETTINGS .... controles do jogo, aberta pelo menu inicial.
-- CREDITS ..... créditos, aberta pelo menu inicial.
-- SAVE_SELECT . a ABA DE SAVES: seis cartões entre o menu inicial e a seleção
-                de personagem.
-- TUTORIAL .... FASE jogável: do quarto ao ônibus, sem menu.
-- MENU ........ seleção de personagem. Hub do jogo.
-- PLAYING ..... a run.
-- PAUSED ...... pausa (ESC).
-- GAME_OVER ... fim de run por derrota. Volta ao segundo menu.
-- GAME_WON .... fim de run por VITÓRIA. Volta ao segundo menu.
+Estados (11):
+- TITLE ......... tela de abertura: céu, lua, nuvens animadas e três itens.
+- SETTINGS ...... controles do jogo, aberta pelo menu inicial.
+- CREDITS ....... créditos, aberta pelo menu inicial.
+- SAVE_SELECT ... a ABA DE SAVES: seis cartões entre o menu inicial e a seleção
+                  de personagem.
+- TUTORIAL ...... FASE jogável: do quarto ao ônibus, sem menu.
+- MENU .......... seleção de personagem. Hub do jogo.
+- COMETA_INTRO .. a CINEMÁTICA do cometa entre a escolha e a run.
+- PLAYING ....... a run.
+- PAUSED ........ pausa (ESC).
+- GAME_OVER ..... fim de run por derrota. Volta ao segundo menu.
+- GAME_WON ...... fim de run por VITÓRIA. Volta ao segundo menu.
 
 FLUXO COMPLETO
     TITLE --Jogar--> SAVE_SELECT
-    SAVE_SELECT --slot VAZIO--> cria o save --> TUTORIAL --> MENU --> PLAYING
+    SAVE_SELECT --slot VAZIO--> cria o save --> TUTORIAL --> MENU --> COMETA_INTRO --> PLAYING
     SAVE_SELECT --slot EXISTENTE, tutorial pendente--> TUTORIAL --> MENU
     SAVE_SELECT --slot EXISTENTE, tutorial visto--> MENU
     SAVE_SELECT --ESC--> TITLE
@@ -29,10 +30,32 @@ FLUXO COMPLETO
     GAME_WON --"Menu"--> TITLE
 
 --------------------------------------------------------------------------
+A CINEMÁTICA DE ENTRADA: O COMETA
+--------------------------------------------------------------------------
+Confirmar o personagem não leva direto à run. Leva à COMETA_INTRO, que roda a
+animação do cometa (ui/cometa_intro.py), segura o último quadro por dois
+segundos e dissolve para a tela do jogo.
+
+A ORDEM DE INICIALIZAÇÃO É O PONTO DELICADO
+`_start_game()` faz `reset_run()` ANTES de trocar para a COMETA_INTRO. Isso não
+é acidente: o mundo precisa existir para servir de fundo ao dissolve. Se a run
+fosse criada só no fim, o dissolve teria que acontecer sobre o preto, e a
+passagem deixaria de ser uma dissolução.
+
+O QUE ISSO NÃO PROVOCA: o PlayingState não é atualizado durante a cinemática —
+update é do estado atual, e o atual é COMETA_INTRO. O mundo fica no estado
+inicial: sem inimigos, sem tempo corrido, que é exatamente o que se quer
+revelar.
+
+SEM ARTE, SEM TRAVAMENTO
+Se os quadros do cometa não existirem, CometaIntro nasce concluída e o jogo
+entra no frame seguinte. A cinemática é um enfeite; a partida não depende dela.
+
+--------------------------------------------------------------------------
 A PARTIDA TEM FIM: A ONDA 50 E O CHEFE
 --------------------------------------------------------------------------
-A run deixou de ser infinita. Ao limpar a onda FINAL_WAVE (50), o jogo para de
-contar ondas e convoca o chefe final. Vencê-lo leva ao GAME_WON.
+A run não é infinita. Ao limpar a onda FINAL_WAVE (50), o jogo para de contar
+ondas e convoca o chefe final. Vencê-lo leva ao GAME_WON.
 
 A LÓGICA NÃO MORA AQUI. Ela mora em systems/final_boss.py, que o PlayingState
 consulta uma vez por frame. Este arquivo só:
@@ -42,16 +65,11 @@ consulta uma vez por frame. Este arquivo só:
   3. desenha a barra de vida quando ela existe;
   4. muda de estado quando `is_won()` vira True.
 
-POR QUE A VITÓRIA PASSA POR `_finish_run()`-LIKE E NÃO POR UM CAMINHO NOVO
-Derrota e vitória terminam a run do mesmo jeito: gravam o resumo no save e
-saem do PLAYING. A diferença é só o destino e a marca `victory` nas
-estatísticas. Manter o mesmo formato garante que `save_manager.record_run()`
-funcione sem saber que existe vitória — ele lê `wave`, `kills` e
-`time_survived`, e os três estão lá nos dois casos.
+Derrota e vitória terminam a run do mesmo jeito: gravam o resumo no save e saem
+do PLAYING. A diferença é o destino e a marca `victory` nas estatísticas.
 
 EFEITO NO DESBLOQUEIO: uma vitória chega com onda 50, e o maior requisito de
-personagem é 40. Vencer libera todos os personagens de uma vez, e o recorde
-fica em 50 para sempre.
+personagem é 40. Vencer libera todos os personagens de uma vez.
 
 --------------------------------------------------------------------------
 POR QUE O TUTORIAL MIGROU PARA DENTRO DO SAVE
@@ -66,17 +84,17 @@ cliques e esconderia a seleção de personagem.
 
 REGRA DE FECHAMENTO: SÓ O TÍTULO FECHA O JOGO
 `should_quit` é escrito em UM ÚNICO lugar: no TitleState, quando o jogador
-aperta ESC na tela inicial. Nenhum outro estado encerra o programa.
+aperta ESC na tela inicial.
 
 Regras de ESC:
 - TITLE: fecha o jogo. É a ÚNICA saída do programa.
 - SETTINGS / CREDITS: volta ao título.
-- SAVE_SELECT: cancela a confirmação de exclusão, se houver; senão vai ao
-  título.
-- TUTORIAL: nenhuma. A fase não tem menu (ESC é ignorado lá dentro).
+- SAVE_SELECT: cancela a confirmação de exclusão, se houver; senão vai ao título.
+- TUTORIAL: nenhuma. A fase não tem menu.
 - MENU: volta ao TÍTULO. Aqui ESC é "voltar", nunca "sair".
-- PLAYING: desliga o modo construção, depois o buff, depois a remoção, depois a
-  Bancada de Engenharia, depois a Bancada de Armas, e só então pausa.
+- COMETA_INTRO: nenhuma. A cinemática tem duração fixa.
+- PLAYING: desliga o modo construção, o buff, a remoção, a Bancada de
+  Engenharia, a Bancada de Armas, e só então pausa.
 - PAUSED: abre a caixa. Sim -> MENU (não fecha o jogo).
 - GAME_OVER / GAME_WON: ESC não faz nada.
 
@@ -92,19 +110,17 @@ systems/unlock_system.py; aqui só se consulta e se reage.
 3. Enter/clique num cartão trancado NÃO inicia a run: mostra o requisito.
 4. O rodapé mostra o recorde e o próximo desbloqueio.
 
-A validação fica em `_start_game()`, o único ponto que inicia a run, e não
-espalhada pelo tratamento de teclado e de clique.
+A validação fica em `_start_game()`, o único ponto que inicia a run.
 
 --------------------------------------------------------------------------
 RECARGA AO VIVO (F4)
 --------------------------------------------------------------------------
 StateManager.live_reload() recarrega os módulos de dados e delega ao estado
 atual. Só o TutorialState tem trabalho extra: reconstruir as cenas sem perder a
-posição do personagem. O resto dos estados lê settings/balance por atributo, o
-que já é atualizado pela recarga.
+posição do personagem.
 
-Efeito colateral útil: mudar FINAL_WAVE ou os multiplicadores do chefe em
-balance.py e apertar F4 muda o finale na hora, sem reiniciar o jogo.
+Efeito colateral útil: mudar FINAL_WAVE, os multiplicadores do chefe ou o FPS
+do cometa em balance/settings e apertar F4 muda na hora.
 
 ZOOM (CTRL + roda do mouse)
 O tratador do MOUSEWHEEL vive em PlayingState e só age com CTRL pressionado. O
@@ -119,9 +135,6 @@ POR QUE O DESENHO ACONTECE EM DUAS PASSADAS
 REGRA AO ACRESCENTAR UM ELEMENTO: se pertence ao mundo, use `frame`; se
 pertence à interface, use `surface`.
 
-A BARRA DO CHEFE é interface, então vai em `surface`, junto com o HUD — e
-DEPOIS dele, para ficar em cima.
-
 ORDEM DE DESENHO (PLAYING), todas no buffer:
 1. cenário baixo: chão, fendas, PLATAFORMA (base), drops;
 2. mobília: Bancada, CORPO da esfera, PLATAFORMA (topo);
@@ -133,19 +146,13 @@ ORDEM DE DESENHO (PLAYING), todas no buffer:
 8. depuração (hitboxes, números de dano);
 9. HUD, painéis e barra do chefe — já no canvas, SEM zoom.
 
-A HIERARQUIA ENTRE ROBÔ E ESFERA é o ponto delicado: o TOPO da plataforma vem
-no passo 2 (o Robô fica na frente dela); o TOPO da esfera vem no passo 6 (o
-Robô fica atrás dela quando passa por trás); o CORPO da esfera vem no passo 2,
-então inimigos, jogador e Robô passam na frente dele.
-
 MOUSE: no PLAYING, todo consumo passa por viewport.mouse_position(), que devolve
 coordenadas LÓGICAS (do canvas). A conversão para mundo é feita por
 camera.screen_to_world(), que conhece o zoom. Nas telas de menu, a posição vem
-do evento (event.pos), já traduzida por viewport.translate_events().
+do evento (event.pos).
 
 COLISÃO SÓLIDA: o jogador não atravessa as bases da esfera, da Bancada nem a
-elipse da plataforma do Robô. O Robô também é sólido e respeita a esfera e a
-bancada (mas não a própria plataforma). A resolução é por EMPURRÃO
+elipse da plataforma do Robô. A resolução é por EMPURRÃO
 (systems/collision.py), logo depois do movimento de cada uma e antes da câmera
 acompanhar.
 
@@ -190,6 +197,7 @@ from systems import final_boss
 from systems import unlock_system
 from ui import boss_bar
 from ui import build_menu
+from ui import cometa_intro
 from ui import hud
 from ui import menus
 from ui import save_screen
@@ -207,6 +215,7 @@ class GameState(Enum):
     SAVE_SELECT = auto()
     TUTORIAL = auto()
     MENU = auto()          # segundo menu: seleção de personagem
+    COMETA_INTRO = auto()  # cinemática de entrada: o cometa
     PLAYING = auto()
     PAUSED = auto()
     GAME_OVER = auto()
@@ -262,13 +271,10 @@ def _get_font(size):
 def _draw_menu_accepts_locks():
     """True quando ui/menus.py já aceita os parâmetros de desbloqueio.
 
-    POR QUE ISTO EXISTE: o desenho do cadeado mora em ui/menus.py, e este
-    arquivo não pode exigir que ele já tenha sido alterado. A checagem é feita
-    UMA vez, na primeira chamada, e guardada em cache.
-
+    A checagem é feita UMA vez, na primeira chamada, e guardada em cache.
     Enquanto menus.draw_menu não aceitar `unlocked`, o menu continua
-    funcionando — só sem o cadeado desenhado. A REGRA de bloqueio (que é o que
-    importa) vale nos dois casos, porque ela vive em _start_game().
+    funcionando — só sem o cadeado desenhado. A REGRA de bloqueio vale nos dois
+    casos, porque ela vive em _start_game().
     """
     global _DRAW_MENU_LOCKS_SUPPORTED
     if _DRAW_MENU_LOCKS_SUPPORTED is None:
@@ -305,8 +311,7 @@ class TitleState(State):
     Três itens: JOGAR, CONFIGURAÇÕES e CRÉDITOS. "Jogar" abre a ABA DE SAVES,
     que decide o resto.
 
-    É O ÚNICO ESTADO QUE FECHA O JOGO. O ESC aqui liga `should_quit`; em
-    qualquer outra tela o ESC apenas sobe um nível de navegação.
+    É O ÚNICO ESTADO QUE FECHA O JOGO.
     """
 
     _ITEM_PLAY = 0
@@ -347,8 +352,7 @@ class TitleState(State):
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     # O jogo abre em tela cheia: ESC aqui é a saída pelo
-                    # teclado. Não há caixa de confirmação na tela inicial —
-                    # e é a ÚNICA saída do programa em todo o jogo.
+                    # teclado. É a ÚNICA saída do programa em todo o jogo.
                     self.manager.should_quit = True
                 elif event.key in (
                     pygame.K_RETURN,
@@ -562,10 +566,10 @@ class TutorialState(State):
 
     A marca de "tutorial visto" é gravada DENTRO do save, no fim da fase. Por
     isso um save novo sempre joga o tutorial, e um save que já passou por ele
-    nunca repete — independente de quantas vezes o jogo for aberto.
+    nunca repete.
 
     A fase é recriada a cada entrada (restart()), então voltar ao tutorial
-    sempre começa no quarto, e não na sala onde o jogador parou.
+    sempre começa no quarto.
     """
 
     def __init__(self, game, manager):
@@ -588,11 +592,7 @@ class TutorialState(State):
         """Recarga ao vivo: relê os módulos de dados e reconstrói a cena.
 
         A ORDEM IMPORTA. Primeiro os módulos são recarregados; depois a fase é
-        reconstruída, para ler os números novos. Invertido, a fase releria a
-        versão anterior e a recarga pareceria não ter efeito.
-
-        O personagem NÃO é recriado: `refresh()` preserva índice da cena e
-        posição, que é o que torna a calibragem de hitbox prática.
+        reconstruída, para ler os números novos.
         """
         reloaded, failures = live_reload.reload_data_modules()
         if self.phase is not None:
@@ -600,11 +600,7 @@ class TutorialState(State):
         return reloaded, failures
 
     def _finish(self):
-        """Grava a marca no save e leva ao segundo menu.
-
-        Não existe caminho do tutorial direto para o jogo: quem inicia a run é
-        sempre o MenuState.
-        """
+        """Grava a marca no save e leva ao segundo menu."""
         self.phase = None
         self.manager.mark_tutorial_seen()
         self.manager.change_state(GameState.MENU)
@@ -626,14 +622,10 @@ class MenuState(State):
     """SEGUNDO menu: seleção de personagem. É o hub do jogo.
 
     ESC AQUI VOLTA AO TÍTULO — NÃO FECHA O JOGO.
-    Antes este estado abria uma caixa "Deseja realmente sair?" cujo "Sim" ligava
-    `should_quit`, e o programa fechava. Isso contradizia o resto da navegação,
-    onde ESC sempre sobe um nível.
 
     DESBLOQUEIO: cartões trancados aparecem, são navegáveis e não iniciam run.
     A regra vive em systems/unlock_system.py; o recorde vem do save ativo.
-    A validação fica em `_start_game()` para valer em ENTER, Espaço, botão
-    Jogar e qualquer atalho futuro — uma regra, um lugar.
+    A validação fica em `_start_game()`, o único ponto que inicia a run.
     """
 
     def __init__(self, game, manager):
@@ -656,10 +648,9 @@ class MenuState(State):
     def sync_selection(self):
         """Garante que a seleção aponta para um personagem LIBERADO.
 
-        Chamado ao entrar no estado. Dois casos que isto resolve:
-        - o save trocado tem recorde menor que o do save anterior;
-        - o personagem gravado no save ficou trancado por uma mudança em
-          CHARACTER_UNLOCK_WAVES.
+        Chamado ao entrar no estado. Resolve dois casos: o save trocado tem
+        recorde menor que o do save anterior, e o personagem gravado ficou
+        trancado por uma mudança em CHARACTER_UNLOCK_WAVES.
         """
         keys = self._character_keys()
         if not keys:
@@ -703,9 +694,7 @@ class MenuState(State):
         character = menus.character_at(index)
         self.manager.selected_character = character
 
-        # Escolher um cartão trancado é permitido (ele fica em foco, com o
-        # requisito à vista); INICIAR a run não é. O aviso aparece na hora do
-        # clique para o jogador entender por que o cartão existe.
+        # Escolher um cartão trancado é permitido; INICIAR a run não é.
         if not unlock_system.is_unlocked(character, self._best_wave()):
             self._notify_lock(character)
 
@@ -715,9 +704,18 @@ class MenuState(State):
     def _start_game(self):
         """Começa a run com o personagem escolhido, se ele estiver liberado.
 
-        ÚNICA porta de entrada da partida. É aqui que a regra de desbloqueio
-        é aplicada — não no tratamento de tecla nem no de clique —, para que
-        todo caminho que inicia run passe pela mesma checagem.
+        A ORDEM DESTE MÉTODO IMPORTA, e é o ponto de integração com a
+        cinemática do cometa:
+
+        1. `reset_run()` cria o mundo AGORA, antes de qualquer troca de estado.
+           Ele precisa existir para servir de fundo ao dissolve da COMETA_INTRO.
+           Criado só no fim, o dissolve aconteceria sobre o preto;
+        2. `change_state(COMETA_INTRO)` liga a animação. Quem chama
+           `change_state(PLAYING)` é o CometaIntroState, quando ela termina.
+
+        O PlayingState não é atualizado nesse intervalo: update é do estado
+        atual, e o atual é a COMETA_INTRO. O mundo fica parado no estado
+        inicial — que é exatamente o que se quer revelar.
         """
         character = self.manager.selected_character
 
@@ -728,7 +726,7 @@ class MenuState(State):
         self.manager.ensure_save()
         self.manager.persist_character(character)
         self.manager.states[GameState.PLAYING].reset_run(character)
-        self.manager.change_state(GameState.PLAYING)
+        self.manager.change_state(GameState.COMETA_INTRO)
 
     # ------------------------------------------------------------------
     # Eventos
@@ -792,11 +790,7 @@ class MenuState(State):
         self._draw_lock_notice(surface)
 
     def _draw_progress(self, surface, best_wave):
-        """Rodapé: recorde de onda e próximo desbloqueio.
-
-        Desenhado AQUI, e não em ui/menus.py, porque é texto de estado e não
-        parte do layout do menu — assim não depende de coordenada calibrada.
-        """
+        """Rodapé: recorde de onda e próximo desbloqueio."""
         text = unlock_system.progress_summary(
             self._character_keys(), best_wave
         )
@@ -829,15 +823,78 @@ class MenuState(State):
         surface.blit(image, rect)
 
 
+class CometaIntroState(State):
+    """A CINEMÁTICA DE ENTRADA: o cometa, entre a escolha e a run.
+
+    Três fases, em ui/cometa_intro.py: os quadros, o último quadro parado e o
+    dissolve.
+
+    O FUNDO DO DISSOLVE É O JOGO
+    Durante os últimos instantes, o PlayingState é desenhado ATRÁS e o cometa
+    perde opacidade sobre ele. Por isso o mundo já foi criado por
+    `_start_game()`, antes da cinemática.
+
+    DEFESA: `_draw_game_beneath` captura exceção do desenho do jogo e cai na cor
+    de fundo. Uma falha de render não pode prender o jogador numa tela preta com
+    a run inacessível.
+
+    NENHUMA TECLA
+    A cinemática tem duração fixa. `handle_events` existe para cumprir a
+    interface e não faz nada — sem pausa, sem pular, sem confirmar.
+    """
+
+    def __init__(self, game, manager):
+        super().__init__(game, manager)
+        self.intro = None
+
+    def restart(self):
+        """Cria uma cinemática nova. Chamado ao entrar no estado."""
+        self.intro = cometa_intro.CometaIntro()
+
+    def _ensure_intro(self):
+        if self.intro is None:
+            self.restart()
+        return self.intro
+
+    def handle_events(self, events):
+        # Nada. A cinemática não tem menu, não tem pausa e não pode ser pulada.
+        pass
+
+    def update(self, dt):
+        intro = self._ensure_intro()
+        intro.update(dt)
+
+        if intro.is_finished():
+            self.intro = None
+            self.manager.change_state(GameState.PLAYING)
+
+    def draw(self, surface):
+        intro = self._ensure_intro()
+        intro.draw(
+            surface,
+            background_draw=lambda: self._draw_game_beneath(surface),
+        )
+
+    def _draw_game_beneath(self, surface):
+        """Desenha a tela do jogo como fundo do dissolve.
+
+        Captura exceção de propósito: se o PlayingState falhar ao desenhar, a
+        cinemática continua e termina. Enfeite não derruba a partida.
+        """
+        try:
+            self.manager.states[GameState.PLAYING].draw(surface)
+        except Exception:
+            surface.fill(settings.BACKGROUND_COLOR)
+
+
 class PlayingState(State):
     """Estado PLAYING. ESC abre o PAUSED. Desenha o mundo em camadas.
 
     O zoom (CTRL + roda) é tratado aqui e aplicado pela câmera. O desenho
     acontece em duas passadas: o mundo no buffer da câmera, o HUD no canvas.
 
-    O FINALE é delegado a systems/final_boss.py. Este estado só cria o
-    encontro, chama o update dele, desenha a barra e encerra a run quando o
-    chefe morre.
+    O FINALE é delegado a systems/final_boss.py. Este estado só cria o encontro,
+    chama o update dele, desenha a barra e encerra a run quando o chefe morre.
     """
 
     def __init__(self, game, manager):
@@ -846,7 +903,11 @@ class PlayingState(State):
         self.reset_run(manager.selected_character)
 
     def reset_run(self, character_key=None):
-        """Começa uma run nova com o personagem escolhido no menu."""
+        """Começa uma run nova com o personagem escolhido no menu.
+
+        Chamado por `MenuState._start_game()` ANTES da cinemática do cometa, e é
+        por isso que o mundo já existe quando o dissolve começa.
+        """
         if character_key is None:
             character_key = self.manager.selected_character
 
@@ -952,9 +1013,7 @@ class PlayingState(State):
         """Avança o finale e, quando o chefe morre, encerra em vitória.
 
         Chamado ANTES da limpeza de inimigos mortos: o encontro precisa ver o
-        chefe ainda na lista para reconhecer que ele morreu. Depois da
-        limpeza, `is_dead()` continuaria verdadeiro, mas a ordem deixa a
-        leitura do código honesta — primeiro o mundo, depois a faxina.
+        chefe ainda na lista para reconhecer que ele morreu.
         """
         new_enemies = self.final_boss.update(
             dt, self.wave_manager, self.spawner, self.enemies
@@ -974,13 +1033,10 @@ class PlayingState(State):
         """Fecha a run em VITÓRIA.
 
         Mesmo formato de `_finish_run()`: grava o resumo no save e sai do
-        PLAYING. A diferença é a marca `victory` nas estatísticas e o destino,
-        GAME_WON.
+        PLAYING. A diferença é a marca `victory` e o destino, GAME_WON.
 
-        POR QUE O SAVE É GRAVADO IGUAL: `record_run()` lê onda, abates e tempo
-        e guarda o recorde. Uma vitória chega com onda 50 — o maior valor
-        possível — então o recorde sobe para 50 e o desbloqueio de personagens
-        fica completo de uma vez.
+        Uma vitória chega com onda 50 — o maior valor possível — então o recorde
+        sobe para 50 e o desbloqueio de personagens fica completo de uma vez.
         """
         self.manager.run_stats = self._build_run_stats(victory=True)
         self.manager.record_run(self.manager.run_stats)
@@ -1100,9 +1156,8 @@ class PlayingState(State):
     def _handle_zoom(self, direction):
         """CTRL + roda aproxima e afasta. Sem CTRL, o evento é ignorado.
 
-        Por que exigir o CTRL: a roda fica livre para outra função no futuro
-        (trocar de arma é o candidato natural), e um zoom acidental no meio de
-        uma onda seria desorientador.
+        Por que exigir o CTRL: a roda fica livre para outra função no futuro, e
+        um zoom acidental no meio de uma onda seria desorientador.
 
         Por que key.get_mods() e não event.mod: eventos MOUSEWHEEL não carregam
         a lista de modificadores.
@@ -1402,8 +1457,8 @@ class PlayingState(State):
         """Resumo da run, no formato que save_manager.record_run() espera.
 
         `victory` é a única chave nova. record_run() ignora o que não conhece,
-        então o save continua compatível — mas a tela de fim de jogo usa essa
-        marca para escolher entre "FIM DE JOGO" e "JOGO GANHO".
+        mas a tela de fim de jogo usa essa marca para escolher entre "FIM DE
+        JOGO" e "JOGO GANHO".
         """
         return {
             "character": self.player.character_key,
@@ -1427,8 +1482,10 @@ class PlayingState(State):
         vez. O HUD, os painéis e a barra do chefe são desenhados DEPOIS de
         end_frame(), direto no canvas: interface não amplia.
 
-        A BARRA DO CHEFE é desenhada por ÚLTIMO, acima do HUD. Durante a luta
-        ela é a informação mais importante da tela.
+        ESTE MÉTODO TAMBÉM É CHAMADO PELA CINEMÁTICA DO COMETA, como fundo do
+        dissolve. Por isso ele não pode depender de update ter rodado: os
+        valores de referência (tempo, inimigos) estão no estado inicial, e o
+        desenho é válido mesmo assim.
 
         REGRA AO ACRESCENTAR UM ELEMENTO: se pertence ao mundo, use `frame`; se
         pertence à interface, use `surface`.
@@ -1759,9 +1816,7 @@ class GameWonState(State):
     destino. A única diferença é a tela — "JOGO GANHO" em vez de "FIM DE JOGO".
 
     NÃO vai ao TÍTULO automaticamente. Vitória é um momento, e o jogador pode
-    querer ler os números: a tela fica até ele escolher. Isso também mantém a
-    regra de fechamento intacta — o programa só fecha no título, e chegar lá a
-    partir daqui é uma decisão dele.
+    querer ler os números: a tela fica até ele escolher.
     """
 
     def handle_events(self, events):
@@ -1807,6 +1862,7 @@ class StateManager:
             GameState.SAVE_SELECT: SaveSelectState(game, self),
             GameState.TUTORIAL: TutorialState(game, self),
             GameState.MENU: MenuState(game, self),
+            GameState.COMETA_INTRO: CometaIntroState(game, self),
             GameState.PLAYING: PlayingState(game, self),
             GameState.PAUSED: PausedState(game, self),
             GameState.GAME_OVER: GameOverState(game, self),
@@ -1824,11 +1880,11 @@ class StateManager:
     def change_state(self, new_state):
         """Troca de estado e prepara o destino quando ele precisa.
 
-        Dois estados precisam de preparação:
+        Três estados precisam de preparação:
         - TUTORIAL: a fase é reiniciada a cada entrada, para o jogador sempre
           começar no quarto;
-        - MENU: a seleção é sincronizada com o desbloqueio. Se o personagem em
-          foco estiver trancado para o save ativo, cai no primeiro liberado.
+        - MENU: a seleção é sincronizada com o desbloqueio;
+        - COMETA_INTRO: a cinemática é recriada, para começar do quadro 1.
 
         Mudar de estado NUNCA liga `should_quit`.
         """
@@ -1838,6 +1894,8 @@ class StateManager:
             self.states[GameState.TUTORIAL].restart()
         elif new_state is GameState.MENU:
             self.states[GameState.MENU].sync_selection()
+        elif new_state is GameState.COMETA_INTRO:
+            self.states[GameState.COMETA_INTRO].restart()
 
     # ------------------------------------------------------------------
     # Recarga ao vivo
@@ -1850,8 +1908,8 @@ class StateManager:
         módulos de dados — o que já atualiza settings e balance para qualquer
         estado, porque o projeto acessa tudo como `settings.X` e `balance.X`.
 
-        Efeito colateral útil: mudar FINAL_WAVE ou os multiplicadores do chefe
-        em balance.py e apertar F4 muda o finale na hora.
+        Efeito colateral útil: mudar COMETA_FPS, COMETA_HOLD_SECONDS ou
+        FINAL_WAVE e apertar F4 muda na hora.
         """
         handler = getattr(self.state, "live_reload", None)
         if callable(handler):
@@ -1863,9 +1921,6 @@ class StateManager:
     # ------------------------------------------------------------------
     def activate_save(self, index):
         """Torna um slot o save ativo e carrega o que ele guarda.
-
-        O personagem gravado no save vira a seleção inicial do menu — assim o
-        aluno continua com o personagem que escolheu da última vez.
 
         ATENÇÃO: o personagem gravado PODE estar trancado para este save (save
         restaurado, requisitos alterados). Quem corrige isso é

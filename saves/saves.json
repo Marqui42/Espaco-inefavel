@@ -6,29 +6,29 @@
       "character": "caleb",
       "tutorial_seen": true,
       "created_at": "2026-11-28T08:19:45",
-      "updated_at": "2026-11-28T10:24:56",
-      "best_wave": 47,
-      "runs": 3,
-      "kills_total": 561,
-      "time_total": 1223.1560000003253
+      "updated_at": "2026-11-30T13:35:43",
+      "best_wave": 50,
+      "runs": 12,
+      "kills_total": 4597,
+      "time_total": 2313.7010000003306
     },
     {
       "slot": 1,
       "character": "caleb",
       "tutorial_seen": true,
-      "created_at": "2026-11-29T17:10:05",
-      "updated_at": "2026-11-29T22:04:46",
-      "best_wave": 50,
-      "runs": 2,
-      "kills_total": 4036,
-      "time_total": 647.492999999995
+      "created_at": "2026-11-30T11:45:22",
+      "updated_at": "2026-11-30T11:47:21",
+      "best_wave": 0,
+      "runs": 0,
+      "kills_total": 0,
+      "time_total": 0.0
     },
     {
       "slot": 2,
-      "character": "irina",
-      "tutorial_seen": true,
-      "created_at": "2026-11-29T17:15:41",
-      "updated_at": "2026-11-29T21:43:17",
+      "character": "caleb",
+      "tutorial_seen": false,
+      "created_at": "2026-11-30T11:48:49",
+      "updated_at": "2026-11-30T11:48:49",
       "best_wave": 0,
       "runs": 0,
       "kills_total": 0,
@@ -38,34 +38,34 @@
       "slot": 3,
       "character": "caleb",
       "tutorial_seen": true,
-      "created_at": "2026-11-29T22:28:33",
-      "updated_at": "2026-11-29T22:39:26",
-      "best_wave": 50,
-      "runs": 1,
-      "kills_total": 4036,
-      "time_total": 254.45999999998423
+      "created_at": "2026-11-30T08:48:32",
+      "updated_at": "2026-11-30T08:54:16",
+      "best_wave": 13,
+      "runs": 2,
+      "kills_total": 71,
+      "time_total": 84.20999999999901
     },
     {
       "slot": 4,
       "character": "caleb",
       "tutorial_seen": true,
-      "created_at": "2026-11-29T21:26:55",
-      "updated_at": "2026-11-29T21:29:30",
-      "best_wave": 2,
-      "runs": 1,
+      "created_at": "2026-11-30T16:56:47",
+      "updated_at": "2026-11-30T16:57:47",
+      "best_wave": 0,
+      "runs": 0,
       "kills_total": 0,
-      "time_total": 115.0910000000014
+      "time_total": 0.0
     },
     {
       "slot": 5,
       "character": "caleb",
       "tutorial_seen": true,
-      "created_at": "2026-11-29T17:16:43",
-      "updated_at": "2026-11-29T17:20:10",
-      "best_wave": 2,
-      "runs": 1,
+      "created_at": "2026-11-30T08:45:19",
+      "updated_at": "2026-11-30T08:46:40",
+      "best_wave": 0,
+      "runs": 0,
       "kills_total": 0,
-      "time_total": 107.9520000000012
+      "time_total": 0.0
     }
   ]
 }
