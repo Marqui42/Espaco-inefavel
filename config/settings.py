@@ -952,3 +952,14 @@ TUTORIAL_DEBUG_FINISH_COLOR = (255, 80, 80)
 # HOT_RELOAD_ENABLED = False desliga o atalho, para uma apresentação em que
 # ninguém deve reiniciar o jogo sem querer.
 HOT_RELOAD_ENABLED = True
+
+# --- TUTORIAL: TIRO DE BRINQUEDO ---------------------------------------
+# O tutorial ensina a atirar antes de o jogador ver combate de verdade.
+# Os valores abaixo são lidos com getattr, então o módulo da fase funciona
+# mesmo que este bloco ainda não exista.
+TUTORIAL_COMBAT_REQUIRED = True     # False = portas abrem sem cumprir a lição
+TUTORIAL_SHOT_SPEED = 900.0         # px/s do projétil
+TUTORIAL_SHOT_RADIUS = 5.0          # raio do projétil
+TUTORIAL_SHOT_LIFETIME = 1.4        # segundos até o projétil expirar
+TUTORIAL_SHOT_COOLDOWN = 0.28       # intervalo mínimo entre cliques
+TUTORIAL_TARGET_RADIUS = 22         # raio padrão dos alvos

@@ -305,9 +305,9 @@ TOWERS = {
     "besta_de_fenda": {
         "cost_fragments": 120,
         "cost_essences": 1,
-        "hp": 150,
-        "damage": 50,
-        "cooldown": 0.3,
+        "hp": 15000,
+        "damage": 5000,
+        "cooldown": 0.03,
         "range": 240,
     },
     "totem_estabilizador": {
@@ -419,5 +419,45 @@ def boss_hp_multiplier_for_appearance(appearance: int) -> float:
 # ===========================================================================
 # Padrão de jogo: começa sem recursos. Para testar, suba estes dois valores
 # temporariamente e volte para 0 antes de fechar o balance.
-STARTING_FRAGMENTS = 10000
-STARTING_ESSENCES = 0
+STARTING_FRAGMENTS = 100000000000000000
+STARTING_ESSENCES = 1000000000
+
+# --- DESBLOQUEIO DE PERSONAGENS -----------------------------------------
+# Onda MÍNIMA já alcançada para liberar cada personagem. A referência é o
+# RECORDE salvo no save (best_wave), não a onda da run atual: o desbloqueio
+# é permanente e não se perde ao morrer.
+#
+# Caleb fica em 1 (livre desde o primeiro save). A progressão 10/20/30/40 é
+# a escada: cada personagem novo custa dez ondas a mais.
+#
+# AS CHAVES PRECISAM SER AS MESMAS DE PLAYER_CHARACTERS. É de lá que
+# ui/menus.py monta a ordem dos cartões, e é por essas chaves que o
+# unlock_system consulta esta tabela.
+CHARACTER_UNLOCK_WAVES = {
+    "caleb": 1,
+    "eva": 10,
+    "dr_pj": 20,
+    "irina": 30,
+    "sofia": 40,
+}
+
+# --- FIM DE JOGO: ONDA FINAL E CHEFE -----------------------------------
+# A partida deixou de ser infinita. Ao limpar a onda FINAL_WAVE, o jogo para
+# de contar ondas e convoca o chefe que encerra a história.
+FINAL_WAVE = 50
+
+# Tempo de silêncio exigido depois de a onda 50 esvaziar, antes de o chefe
+# entrar. Existe por um motivo prático: o spawner pode estar entre dois
+# lotes, e a lista de inimigos fica vazia por uma fração de segundo. Sem essa
+# espera, o chefe apareceria no meio da onda 50, junto com os inimigos dela.
+FINAL_BOSS_CLEAR_DELAY = 3.0
+
+# Tipo do chefe. Use uma chave que exista em enemy_types.py. Apontar para
+# BOSS_KIND reaproveita o Devorador de Tempos que já existe, e os
+# multiplicadores abaixo transformam ele no chefe final. Se você tiver um
+# inimigo exclusivo para o finale, troque a string.
+FINAL_BOSS_KIND = BOSS_KIND
+FINAL_BOSS_NAME = "Devorador Primordial"
+
+FINAL_BOSS_HP_MULT = 6.0        # vida em relação ao boss normal
+FINAL_BOSS_DAMAGE_MULT = 1.8    # dano em relação ao boss normal

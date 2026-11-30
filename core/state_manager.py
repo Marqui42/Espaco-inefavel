@@ -2,7 +2,7 @@
 core/state_manager.py
 Máquina de estados do Espaço Inefável.
 
-Estados (9):
+Estados (10):
 - TITLE ....... tela de abertura: céu, lua, nuvens animadas e três itens.
 - SETTINGS .... controles do jogo, aberta pelo menu inicial.
 - CREDITS ..... créditos, aberta pelo menu inicial.
@@ -12,7 +12,8 @@ Estados (9):
 - MENU ........ seleção de personagem. Hub do jogo.
 - PLAYING ..... a run.
 - PAUSED ...... pausa (ESC).
-- GAME_OVER ... fim de run. Volta ao segundo menu, nunca ao título.
+- GAME_OVER ... fim de run por derrota. Volta ao segundo menu.
+- GAME_WON .... fim de run por VITÓRIA. Volta ao segundo menu.
 
 FLUXO COMPLETO
     TITLE --Jogar--> SAVE_SELECT
@@ -21,11 +22,40 @@ FLUXO COMPLETO
     SAVE_SELECT --slot EXISTENTE, tutorial visto--> MENU
     SAVE_SELECT --ESC--> TITLE
     MENU --ESC--> TITLE
-    PLAYING --morreu--> GAME_OVER --> MENU
+    PLAYING --esfera ou jogador caiu--> GAME_OVER --> MENU
+    PLAYING --chefe final morto--> GAME_WON --> MENU
     PLAYING --ESC--> PAUSED --sair--> MENU
     GAME_OVER --"Menu"--> TITLE
+    GAME_WON --"Menu"--> TITLE
 
+--------------------------------------------------------------------------
+A PARTIDA TEM FIM: A ONDA 50 E O CHEFE
+--------------------------------------------------------------------------
+A run deixou de ser infinita. Ao limpar a onda FINAL_WAVE (50), o jogo para de
+contar ondas e convoca o chefe final. Vencê-lo leva ao GAME_WON.
+
+A LÓGICA NÃO MORA AQUI. Ela mora em systems/final_boss.py, que o PlayingState
+consulta uma vez por frame. Este arquivo só:
+
+  1. cria o encontro em `reset_run()`;
+  2. chama `encounter.update(...)` e acrescenta os inimigos que ele devolve;
+  3. desenha a barra de vida quando ela existe;
+  4. muda de estado quando `is_won()` vira True.
+
+POR QUE A VITÓRIA PASSA POR `_finish_run()`-LIKE E NÃO POR UM CAMINHO NOVO
+Derrota e vitória terminam a run do mesmo jeito: gravam o resumo no save e
+saem do PLAYING. A diferença é só o destino e a marca `victory` nas
+estatísticas. Manter o mesmo formato garante que `save_manager.record_run()`
+funcione sem saber que existe vitória — ele lê `wave`, `kills` e
+`time_survived`, e os três estão lá nos dois casos.
+
+EFEITO NO DESBLOQUEIO: uma vitória chega com onda 50, e o maior requisito de
+personagem é 40. Vencer libera todos os personagens de uma vez, e o recorde
+fica em 50 para sempre.
+
+--------------------------------------------------------------------------
 POR QUE O TUTORIAL MIGROU PARA DENTRO DO SAVE
+--------------------------------------------------------------------------
 Antes, "já viu o tutorial" era uma flag no StateManager, o que valia apenas
 enquanto o programa estivesse aberto. Agora a marca vive no save (campo
 tutorial_seen): um save novo SEMPRE ensina, um save antigo nunca repete.
@@ -38,35 +68,43 @@ REGRA DE FECHAMENTO: SÓ O TÍTULO FECHA O JOGO
 `should_quit` é escrito em UM ÚNICO lugar: no TitleState, quando o jogador
 aperta ESC na tela inicial. Nenhum outro estado encerra o programa.
 
-Antes não era assim. O MENU tinha uma caixa "Deseja realmente sair?" cujo "Sim"
-ligava `should_quit`, e o efeito era o jogador apertar ESC na escolha de
-personagem esperando voltar ao título e, em vez disso, o programa fechar —
-perdendo a sessão inteira. O mesmo botão significava coisas diferentes em telas
-diferentes.
-
-A caixa de confirmação deixou de existir no MENU. Ele continua existindo no
-PAUSED, mas lá significa "sair da run" (voltar ao MENU), nunca "fechar o
-programa". A confirmação de apagar um save é o mesmo padrão dentro do
-SAVE_SELECT.
-
 Regras de ESC:
 - TITLE: fecha o jogo. É a ÚNICA saída do programa.
 - SETTINGS / CREDITS: volta ao título.
-- SAVE_SELECT: cancela a confirmação de exclusão, se houver; senão volta ao
+- SAVE_SELECT: cancela a confirmação de exclusão, se houver; senão vai ao
   título.
 - TUTORIAL: nenhuma. A fase não tem menu (ESC é ignorado lá dentro).
-- MENU: volta ao TÍTULO. Sem caixa de confirmação — aqui ESC é "voltar", nunca
-  "sair".
+- MENU: volta ao TÍTULO. Aqui ESC é "voltar", nunca "sair".
 - PLAYING: desliga o modo construção, depois o buff, depois a remoção, depois a
   Bancada de Engenharia, depois a Bancada de Armas, e só então pausa.
 - PAUSED: abre a caixa. Sim -> MENU (não fecha o jogo).
-- GAME_OVER: ESC não faz nada.
+- GAME_OVER / GAME_WON: ESC não faz nada.
 
+--------------------------------------------------------------------------
+DESBLOQUEIO DE PERSONAGENS
+--------------------------------------------------------------------------
+O MENU não deixa iniciar a run com um personagem trancado. A regra está em
+systems/unlock_system.py; aqui só se consulta e se reage.
+
+1. `sync_selection()` roda ao ENTRAR no estado: se o personagem selecionado
+   estiver trancado, a seleção cai no primeiro liberado.
+2. Navegar com as setas PASSA pelos cartões trancados de propósito.
+3. Enter/clique num cartão trancado NÃO inicia a run: mostra o requisito.
+4. O rodapé mostra o recorde e o próximo desbloqueio.
+
+A validação fica em `_start_game()`, o único ponto que inicia a run, e não
+espalhada pelo tratamento de teclado e de clique.
+
+--------------------------------------------------------------------------
 RECARGA AO VIVO (F4)
+--------------------------------------------------------------------------
 StateManager.live_reload() recarrega os módulos de dados e delega ao estado
 atual. Só o TutorialState tem trabalho extra: reconstruir as cenas sem perder a
 posição do personagem. O resto dos estados lê settings/balance por atributo, o
 que já é atualizado pela recarga.
+
+Efeito colateral útil: mudar FINAL_WAVE ou os multiplicadores do chefe em
+balance.py e apertar F4 muda o finale na hora, sem reiniciar o jogo.
 
 ZOOM (CTRL + roda do mouse)
 O tratador do MOUSEWHEEL vive em PlayingState e só age com CTRL pressionado. O
@@ -81,6 +119,9 @@ POR QUE O DESENHO ACONTECE EM DUAS PASSADAS
 REGRA AO ACRESCENTAR UM ELEMENTO: se pertence ao mundo, use `frame`; se
 pertence à interface, use `surface`.
 
+A BARRA DO CHEFE é interface, então vai em `surface`, junto com o HUD — e
+DEPOIS dele, para ficar em cima.
+
 ORDEM DE DESENHO (PLAYING), todas no buffer:
 1. cenário baixo: chão, fendas, PLATAFORMA (base), drops;
 2. mobília: Bancada, CORPO da esfera, PLATAFORMA (topo);
@@ -90,7 +131,7 @@ ORDEM DE DESENHO (PLAYING), todas no buffer:
 6. ESFERA (TOPO);
 7. TELA da bancada;
 8. depuração (hitboxes, números de dano);
-9. HUD e painéis — já no canvas, SEM zoom.
+9. HUD, painéis e barra do chefe — já no canvas, SEM zoom.
 
 A HIERARQUIA ENTRE ROBÔ E ESFERA é o ponto delicado: o TOPO da plataforma vem
 no passo 2 (o Robô fica na frente dela); o TOPO da esfera vem no passo 6 (o
@@ -111,6 +152,7 @@ acompanhar.
 T15: tremor de câmera ligado aos eventos e contador de abates no game over.
 """
 
+import inspect
 import math
 
 import pygame
@@ -144,6 +186,9 @@ from systems.upgrade_system import (
     BENCH_WEAPON_KEYS,
 )
 from systems import collision
+from systems import final_boss
+from systems import unlock_system
+from ui import boss_bar
 from ui import build_menu
 from ui import hud
 from ui import menus
@@ -165,6 +210,7 @@ class GameState(Enum):
     PLAYING = auto()
     PAUSED = auto()
     GAME_OVER = auto()
+    GAME_WON = auto()
 
 
 _ALPHA_OPAQUE = 255
@@ -193,6 +239,15 @@ _ENGINE_ROW_REMOVE = 5
 _ENGINE_ROW_BUFF = 6
 _ENGINE_ROW_ROBOT = 7
 
+# Duração do aviso de "personagem trancado" no rodapé do menu.
+_LOCK_NOTICE_SECONDS = 2.8
+
+# Intensidade do tremor quando o chefe final entra em cena.
+_BOSS_ARRIVAL_SHAKE_MULT = 3.0
+
+# Cache da checagem de assinatura de menus.draw_menu. None = não checado.
+_DRAW_MENU_LOCKS_SUPPORTED = None
+
 _FONT_CACHE = {}
 
 
@@ -202,6 +257,28 @@ def _get_font(size):
         font = pygame.font.Font(None, size)
         _FONT_CACHE[size] = font
     return font
+
+
+def _draw_menu_accepts_locks():
+    """True quando ui/menus.py já aceita os parâmetros de desbloqueio.
+
+    POR QUE ISTO EXISTE: o desenho do cadeado mora em ui/menus.py, e este
+    arquivo não pode exigir que ele já tenha sido alterado. A checagem é feita
+    UMA vez, na primeira chamada, e guardada em cache.
+
+    Enquanto menus.draw_menu não aceitar `unlocked`, o menu continua
+    funcionando — só sem o cadeado desenhado. A REGRA de bloqueio (que é o que
+    importa) vale nos dois casos, porque ela vive em _start_game().
+    """
+    global _DRAW_MENU_LOCKS_SUPPORTED
+    if _DRAW_MENU_LOCKS_SUPPORTED is None:
+        try:
+            params = inspect.signature(menus.draw_menu).parameters
+        except (TypeError, ValueError):
+            _DRAW_MENU_LOCKS_SUPPORTED = False
+        else:
+            _DRAW_MENU_LOCKS_SUPPORTED = "unlocked" in params
+    return _DRAW_MENU_LOCKS_SUPPORTED
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +449,8 @@ class SaveSelectState(State):
     - ESC: cancela a confirmação ou volta ao título.
 
     Este estado NÃO escolhe personagem e NÃO inicia run: só define qual save
-    está ativo.
+    está ativo. É do save que o MENU lê o recorde de onda que destranca
+    personagens.
     """
 
     def __init__(self, game, manager):
@@ -389,12 +467,14 @@ class SaveSelectState(State):
         """Abre (ou cria) o save do slot e decide o próximo estado."""
         slots = save_manager.load()
         entry = slots[index] if 0 <= index < len(slots) else None
+
         if entry is None:
             # Slot vazio: save novo, tutorial obrigatório.
             save_manager.create(index, self.manager.selected_character)
             self.manager.activate_save(index)
             self.manager.change_state(GameState.TUTORIAL)
             return
+
         self.manager.activate_save(index)
         if self.manager.tutorial_pending():
             self.manager.change_state(GameState.TUTORIAL)
@@ -412,6 +492,7 @@ class SaveSelectState(State):
         if self.confirm_delete:
             self._handle_confirm(events)
             return
+
         for event in events:
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
@@ -547,17 +628,65 @@ class MenuState(State):
     ESC AQUI VOLTA AO TÍTULO — NÃO FECHA O JOGO.
     Antes este estado abria uma caixa "Deseja realmente sair?" cujo "Sim" ligava
     `should_quit`, e o programa fechava. Isso contradizia o resto da navegação,
-    onde ESC sempre sobe um nível: no meio da sessão, quem apertava ESC para
-    voltar perdia tudo.
+    onde ESC sempre sobe um nível.
 
-    Sem a caixa, `confirm_quit` deixou de existir aqui. O `draw_menu()` continua
-    recebendo os dois parâmetros porque são da assinatura de `ui/menus.py` —
-    vão com False e 1, que é o estado "sem confirmação aberta".
+    DESBLOQUEIO: cartões trancados aparecem, são navegáveis e não iniciam run.
+    A regra vive em systems/unlock_system.py; o recorde vem do save ativo.
+    A validação fica em `_start_game()` para valer em ENTER, Espaço, botão
+    Jogar e qualquer atalho futuro — uma regra, um lugar.
     """
 
     def __init__(self, game, manager):
         super().__init__(game, manager)
+        self._lock_notice = ""
+        self._lock_notice_left = 0.0
 
+    # ------------------------------------------------------------------
+    # Desbloqueio
+    # ------------------------------------------------------------------
+    def _character_keys(self):
+        """Chaves dos personagens na ORDEM dos cartões de ui/menus.py."""
+        total = menus.characters_total()
+        return [menus.character_at(index) for index in range(total)]
+
+    def _best_wave(self):
+        """Recorde de onda do save ativo. 0 quando não há save."""
+        return unlock_system.best_wave_from_save(self.manager.active_save)
+
+    def sync_selection(self):
+        """Garante que a seleção aponta para um personagem LIBERADO.
+
+        Chamado ao entrar no estado. Dois casos que isto resolve:
+        - o save trocado tem recorde menor que o do save anterior;
+        - o personagem gravado no save ficou trancado por uma mudança em
+          CHARACTER_UNLOCK_WAVES.
+        """
+        keys = self._character_keys()
+        if not keys:
+            return
+
+        best_wave = self._best_wave()
+        index = unlock_system.index_of(self.manager.selected_character, keys)
+
+        if index < 0:
+            index = unlock_system.first_unlocked_index(keys, best_wave)
+            self.manager.selected_character = keys[index]
+            return
+
+        if unlock_system.is_unlocked(keys[index], best_wave):
+            return
+
+        fallback = unlock_system.first_unlocked_index(keys, best_wave)
+        self.manager.selected_character = keys[fallback]
+
+    def _notify_lock(self, character_key):
+        """Mostra o requisito no rodapé por alguns segundos."""
+        self._lock_notice = unlock_system.locked_message(character_key)
+        self._lock_notice_left = _LOCK_NOTICE_SECONDS
+
+    # ------------------------------------------------------------------
+    # Seleção
+    # ------------------------------------------------------------------
     def _selected_index(self):
         return menus.character_index(self.manager.selected_character)
 
@@ -568,18 +697,42 @@ class MenuState(State):
 
     def _select_index(self, index):
         total = menus.characters_total()
-        if 0 <= index < total:
-            self.manager.selected_character = menus.character_at(index)
+        if not (0 <= index < total):
+            return
 
+        character = menus.character_at(index)
+        self.manager.selected_character = character
+
+        # Escolher um cartão trancado é permitido (ele fica em foco, com o
+        # requisito à vista); INICIAR a run não é. O aviso aparece na hora do
+        # clique para o jogador entender por que o cartão existe.
+        if not unlock_system.is_unlocked(character, self._best_wave()):
+            self._notify_lock(character)
+
+    # ------------------------------------------------------------------
+    # Início de run
+    # ------------------------------------------------------------------
     def _start_game(self):
-        """Começa a run com o personagem escolhido e grava a escolha no save."""
+        """Começa a run com o personagem escolhido, se ele estiver liberado.
+
+        ÚNICA porta de entrada da partida. É aqui que a regra de desbloqueio
+        é aplicada — não no tratamento de tecla nem no de clique —, para que
+        todo caminho que inicia run passe pela mesma checagem.
+        """
+        character = self.manager.selected_character
+
+        if not unlock_system.is_unlocked(character, self._best_wave()):
+            self._notify_lock(character)
+            return
+
         self.manager.ensure_save()
-        self.manager.persist_character(self.manager.selected_character)
-        self.manager.states[GameState.PLAYING].reset_run(
-            self.manager.selected_character
-        )
+        self.manager.persist_character(character)
+        self.manager.states[GameState.PLAYING].reset_run(character)
         self.manager.change_state(GameState.PLAYING)
 
+    # ------------------------------------------------------------------
+    # Eventos
+    # ------------------------------------------------------------------
     def handle_events(self, events):
         for event in events:
             if event.type == pygame.KEYDOWN:
@@ -606,19 +759,74 @@ class MenuState(State):
                 elif menus.play_button_rect().collidepoint(event.pos):
                     self._start_game()
 
+    # ------------------------------------------------------------------
+    # Update
+    # ------------------------------------------------------------------
     def update(self, dt):
-        pass
+        if self._lock_notice_left > 0.0:
+            self._lock_notice_left = max(0.0, self._lock_notice_left - dt)
 
+    # ------------------------------------------------------------------
+    # Desenho
+    # ------------------------------------------------------------------
     def draw(self, surface):
-        # False = caixa de confirmação fechada; 1 = "Sim" pré-selecionado, que
-        # é o padrão do widget. Nenhum dos dois tem efeito aqui: este estado
-        # não abre confirmação nenhuma.
-        menus.draw_menu(
-            surface,
-            self._selected_index(),
-            False,
-            1,
+        index = self._selected_index()
+        best_wave = self._best_wave()
+        flags = unlock_system.unlocked_flags(self._character_keys(), best_wave)
+
+        if _draw_menu_accepts_locks():
+            menus.draw_menu(
+                surface,
+                index,
+                False,
+                1,
+                unlocked=flags,
+                best_wave=best_wave,
+            )
+        else:
+            # ui/menus.py ainda no formato antigo: desenha sem os cadeados.
+            # A regra de bloqueio continua valendo — ela mora em _start_game().
+            menus.draw_menu(surface, index, False, 1)
+
+        self._draw_progress(surface, best_wave)
+        self._draw_lock_notice(surface)
+
+    def _draw_progress(self, surface, best_wave):
+        """Rodapé: recorde de onda e próximo desbloqueio.
+
+        Desenhado AQUI, e não em ui/menus.py, porque é texto de estado e não
+        parte do layout do menu — assim não depende de coordenada calibrada.
+        """
+        text = unlock_system.progress_summary(
+            self._character_keys(), best_wave
         )
+        font = _get_font(settings.FONT_SMALL_SIZE)
+        image = font.render(text, True, settings.UI_TEXT)
+        surface.blit(
+            image,
+            (
+                settings.HUD_MARGIN_X,
+                settings.WINDOW_HEIGHT - image.get_height() - 8,
+            ),
+        )
+
+    def _draw_lock_notice(self, surface):
+        """Aviso central de personagem trancado, com fade no fim."""
+        if self._lock_notice_left <= 0.0 or not self._lock_notice:
+            return
+
+        font = _get_font(settings.FONT_BODY_SIZE)
+        image = font.render(self._lock_notice, True, settings.UI_HIGHLIGHT)
+        rect = image.get_rect(
+            center=(settings.WINDOW_WIDTH // 2, settings.WINDOW_HEIGHT - 132)
+        )
+
+        backdrop = pygame.Surface(
+            (rect.width + 28, rect.height + 14), pygame.SRCALPHA
+        )
+        backdrop.fill((*settings.UI_OVERLAY_COLOR, 190))
+        surface.blit(backdrop, backdrop.get_rect(center=rect.center))
+        surface.blit(image, rect)
 
 
 class PlayingState(State):
@@ -626,6 +834,10 @@ class PlayingState(State):
 
     O zoom (CTRL + roda) é tratado aqui e aplicado pela câmera. O desenho
     acontece em duas passadas: o mundo no buffer da câmera, o HUD no canvas.
+
+    O FINALE é delegado a systems/final_boss.py. Este estado só cria o
+    encontro, chama o update dele, desenha a barra e encerra a run quando o
+    chefe morre.
     """
 
     def __init__(self, game, manager):
@@ -663,6 +875,10 @@ class PlayingState(State):
         self.build_system = BuildSystem()
         self.engine_bench_open = False
         self.engine_row = 0
+
+        # O FINALE. Criado aqui, zerado, para a onda 50 de uma run anterior
+        # não interferir nesta.
+        self.final_boss = final_boss.FinalBossEncounter()
 
         # O zoom NÃO é reaplicado aqui: a Camera() nasce em 1.0, e cada run
         # começa no enquadramento nativo.
@@ -728,6 +944,47 @@ class PlayingState(State):
             balance.HITBOX_PLAYER_RADIUS,
             **collision.player_collision_shapes(),
         )
+
+    # ------------------------------------------------------------------
+    # Finale
+    # ------------------------------------------------------------------
+    def _update_final_boss(self, dt):
+        """Avança o finale e, quando o chefe morre, encerra em vitória.
+
+        Chamado ANTES da limpeza de inimigos mortos: o encontro precisa ver o
+        chefe ainda na lista para reconhecer que ele morreu. Depois da
+        limpeza, `is_dead()` continuaria verdadeiro, mas a ordem deixa a
+        leitura do código honesta — primeiro o mundo, depois a faxina.
+        """
+        new_enemies = self.final_boss.update(
+            dt, self.wave_manager, self.spawner, self.enemies
+        )
+
+        if new_enemies:
+            self.enemies.extend(new_enemies)
+            # O chefe é um acontecimento: merece o tremor mais forte.
+            self.camera.shake(
+                settings.SHAKE_INTENSITY_PX * _BOSS_ARRIVAL_SHAKE_MULT
+            )
+
+        if self.final_boss.is_won():
+            self._finish_victory()
+
+    def _finish_victory(self):
+        """Fecha a run em VITÓRIA.
+
+        Mesmo formato de `_finish_run()`: grava o resumo no save e sai do
+        PLAYING. A diferença é a marca `victory` nas estatísticas e o destino,
+        GAME_WON.
+
+        POR QUE O SAVE É GRAVADO IGUAL: `record_run()` lê onda, abates e tempo
+        e guarda o recorde. Uma vitória chega com onda 50 — o maior valor
+        possível — então o recorde sobe para 50 e o desbloqueio de personagens
+        fica completo de uma vez.
+        """
+        self.manager.run_stats = self._build_run_stats(victory=True)
+        self.manager.record_run(self.manager.run_stats)
+        self.manager.change_state(GameState.GAME_WON)
 
     # ------------------------------------------------------------------
     # Bancada de Armas
@@ -1038,6 +1295,14 @@ class PlayingState(State):
                     settings.SHAKE_INTENSITY_PX * settings.SHAKE_BOSS_SPAWN_MULTIPLIER
                 )
         self.enemies.extend(new_enemies)
+
+        # O FINALE entra aqui, depois das ondas e antes da faxina de mortos.
+        self._update_final_boss(dt)
+        if self.final_boss.is_won() and self.manager.current is GameState.GAME_WON:
+            # `_finish_victory()` já trocou o estado; sair evita rodar o resto
+            # do frame sobre uma run encerrada.
+            return
+
         tower_targets = self.build_system.enemy_targets()
         for enemy in self.enemies:
             result = enemy.update(
@@ -1124,16 +1389,22 @@ class PlayingState(State):
             return
 
     def _finish_run(self):
-        """Fecha a run: grava o resumo no save ativo e vai ao game over.
+        """Fecha a run em DERROTA: grava o resumo no save e vai ao game over.
 
         O save NÃO guarda a partida em andamento — guarda recordes (onda
         recorde, runs, abates e tempo somados).
         """
-        self.manager.run_stats = self._build_run_stats()
+        self.manager.run_stats = self._build_run_stats(victory=False)
         self.manager.record_run(self.manager.run_stats)
         self.manager.change_state(GameState.GAME_OVER)
 
-    def _build_run_stats(self):
+    def _build_run_stats(self, victory=False):
+        """Resumo da run, no formato que save_manager.record_run() espera.
+
+        `victory` é a única chave nova. record_run() ignora o que não conhece,
+        então o save continua compatível — mas a tela de fim de jogo usa essa
+        marca para escolher entre "FIM DE JOGO" e "JOGO GANHO".
+        """
         return {
             "character": self.player.character_key,
             "time_survived": self.elapsed_time,
@@ -1142,6 +1413,7 @@ class PlayingState(State):
             "kills": self.kills,
             "fragments": self.economy.fragments_collected,
             "essences": self.economy.essences_collected,
+            "victory": bool(victory),
         }
 
     # ------------------------------------------------------------------
@@ -1152,8 +1424,11 @@ class PlayingState(State):
 
         `surface` é o CANVAS. O mundo desenha no buffer devolvido por
         camera.begin_frame() e a câmera amplia o buffer sobre o canvas de uma
-        vez. O HUD e os painéis são desenhados DEPOIS de end_frame(), direto no
-        canvas: interface não amplia.
+        vez. O HUD, os painéis e a barra do chefe são desenhados DEPOIS de
+        end_frame(), direto no canvas: interface não amplia.
+
+        A BARRA DO CHEFE é desenhada por ÚLTIMO, acima do HUD. Durante a luta
+        ela é a informação mais importante da tela.
 
         REGRA AO ACRESCENTAR UM ELEMENTO: se pertence ao mundo, use `frame`; se
         pertence à interface, use `surface`.
@@ -1194,7 +1469,7 @@ class PlayingState(State):
         # --- 8. depuração ----------------------------------------------
         self._draw_hitboxes(frame)
         self._draw_damage_numbers(frame)
-        # --- 9. amplia o mundo e desenha o HUD, sem zoom ---------------
+        # --- 9. amplia o mundo e desenha a interface, sem zoom ---------
         self.camera.end_frame(surface)
         self._draw_hud(surface)
         if self.bench_open:
@@ -1214,6 +1489,8 @@ class PlayingState(State):
                 self.feedback_text if self.feedback_left > 0 else "",
                 TOWER_NAMES,
             )
+        # --- 10. barra do chefe: por cima de tudo da interface ---------
+        boss_bar.draw_boss_bar(surface, self.final_boss.boss_bar())
 
     def _draw_labels(self, surface):
         """Desenha TODOS os rótulos de uma vez, por cima de todos os corpos."""
@@ -1309,6 +1586,10 @@ class PlayingState(State):
             return "Clique numa torre para remover  |  ESC: cancelar"
         if self.build_system.build_mode:
             return "Clique para construir  |  7/8/9: trocar  |  ESC: cancelar"
+        if self.final_boss.is_fighting():
+            return "CHEFE FINAL  |  sobreviva e derrube o Devorador"
+        if self.final_boss.is_active():
+            return "Onda final limpa  |  prepare-se"
         return (
             "WASD mover  |  clique atacar  |  Espaço dash  |  E bancada  |  "
             "B construir  |  CTRL+roda zoom  |  ESC pausar"
@@ -1421,8 +1702,7 @@ class PausedState(State):
             )
             if action == "confirm":
                 # Sair da pausa leva ao SEGUNDO menu, não ao título e NUNCA
-                # fecha o jogo: é o hub, e o aluno ainda está no meio de uma
-                # sessão de escolha.
+                # fecha o jogo: é o hub.
                 self.confirm_quit = False
                 self.manager.change_state(GameState.MENU)
                 return
@@ -1438,7 +1718,7 @@ class PausedState(State):
 
 
 class GameOverState(State):
-    """Fim de run. Volta ao SEGUNDO menu, nunca ao título nem aos saves.
+    """Fim de run por DERROTA. Volta ao SEGUNDO menu, nunca ao título.
 
     O botão de reiniciar não reinicia a run aqui: ele leva à seleção de
     personagem, e é o MenuState que cria a run nova ao confirmar.
@@ -1472,6 +1752,46 @@ class GameOverState(State):
         menus.draw_game_over(surface, self.manager.run_stats)
 
 
+class GameWonState(State):
+    """Fim de run por VITÓRIA. O chefe final caiu.
+
+    Espelha o GameOverState de propósito: mesmos botões, mesmas teclas, mesmo
+    destino. A única diferença é a tela — "JOGO GANHO" em vez de "FIM DE JOGO".
+
+    NÃO vai ao TÍTULO automaticamente. Vitória é um momento, e o jogador pode
+    querer ler os números: a tela fica até ele escolher. Isso também mantém a
+    regra de fechamento intacta — o programa só fecha no título, e chegar lá a
+    partir daqui é uma decisão dele.
+    """
+
+    def handle_events(self, events):
+        restart_rect = menus.gamewon_restart_button_rect()
+        menu_rect = menus.gamewon_menu_button_rect()
+        for event in events:
+            if event.type == pygame.KEYDOWN:
+                if event.key in (
+                    pygame.K_RETURN,
+                    pygame.K_KP_ENTER,
+                    pygame.K_SPACE,
+                ):
+                    self._back_to_character_menu()
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if restart_rect.collidepoint(event.pos):
+                    self._back_to_character_menu()
+                elif menu_rect.collidepoint(event.pos):
+                    self.manager.change_state(GameState.TITLE)
+
+    def _back_to_character_menu(self):
+        """Volta ao segundo menu, preservando o personagem escolhido."""
+        self.manager.change_state(GameState.MENU)
+
+    def update(self, dt):
+        pass
+
+    def draw(self, surface):
+        menus.draw_game_won(surface, self.manager.run_stats)
+
+
 class StateManager:
     def __init__(self, game):
         self.game = game
@@ -1490,6 +1810,7 @@ class StateManager:
             GameState.PLAYING: PlayingState(game, self),
             GameState.PAUSED: PausedState(game, self),
             GameState.GAME_OVER: GameOverState(game, self),
+            GameState.GAME_WON: GameWonState(game, self),
         }
         self.current = GameState.TITLE
         # A ÚNICA flag que encerra o programa. Só o TitleState a liga.
@@ -1503,17 +1824,20 @@ class StateManager:
     def change_state(self, new_state):
         """Troca de estado e prepara o destino quando ele precisa.
 
-        Só o TUTORIAL precisa de preparação: a fase é reiniciada a cada entrada,
-        para que o jogador sempre comece no quarto. Sem isso, voltar ao tutorial
-        retomaria a sala onde ele parou na última vez.
+        Dois estados precisam de preparação:
+        - TUTORIAL: a fase é reiniciada a cada entrada, para o jogador sempre
+          começar no quarto;
+        - MENU: a seleção é sincronizada com o desbloqueio. Se o personagem em
+          foco estiver trancado para o save ativo, cai no primeiro liberado.
 
-        Mudar de estado NUNCA liga `should_quit`. Se algum dia for preciso sair
-        do programa a partir de outro ponto, a decisão tem de ser explícita —
-        não um efeito colateral de navegar.
+        Mudar de estado NUNCA liga `should_quit`.
         """
         self.current = new_state
+
         if new_state is GameState.TUTORIAL:
             self.states[GameState.TUTORIAL].restart()
+        elif new_state is GameState.MENU:
+            self.states[GameState.MENU].sync_selection()
 
     # ------------------------------------------------------------------
     # Recarga ao vivo
@@ -1525,6 +1849,9 @@ class StateManager:
         e devolve (recarregados, falhas). Se não sabe, a recarga fica só nos
         módulos de dados — o que já atualiza settings e balance para qualquer
         estado, porque o projeto acessa tudo como `settings.X` e `balance.X`.
+
+        Efeito colateral útil: mudar FINAL_WAVE ou os multiplicadores do chefe
+        em balance.py e apertar F4 muda o finale na hora.
         """
         handler = getattr(self.state, "live_reload", None)
         if callable(handler):
@@ -1539,6 +1866,10 @@ class StateManager:
 
         O personagem gravado no save vira a seleção inicial do menu — assim o
         aluno continua com o personagem que escolheu da última vez.
+
+        ATENÇÃO: o personagem gravado PODE estar trancado para este save (save
+        restaurado, requisitos alterados). Quem corrige isso é
+        `MenuState.sync_selection()`, chamado ao entrar no menu.
         """
         self.active_save = index
         entry = save_manager.get(index)
@@ -1578,7 +1909,11 @@ class StateManager:
             save_manager.set_character(self.active_save, character)
 
     def record_run(self, stats):
-        """Grava o resumo da run encerrada no save ativo."""
+        """Grava o resumo da run encerrada no save ativo.
+
+        É o que alimenta o desbloqueio: `stats["wave"]` é a onda alcançada, e o
+        save guarda o MAIOR valor já visto. O MENU lê esse recorde.
+        """
         if self.active_save is not None:
             save_manager.record_run(self.active_save, stats)
 

@@ -15,7 +15,9 @@ Rode a fase, aperte F1 e o jogo desenha, por cima do fundo:
   - a porta de IDA (amarelo): encostar nela avança a cena;
   - a porta de VOLTA (ciano): encostar nela retorna à cena anterior;
   - as SOBREPOSIÇÕES (magenta): telhado, copa, ônibus parado;
-  - a CINEMÁTICA final (magenta): a área do ônibus em movimento.
+  - a CINEMÁTICA final (magenta): a área do ônibus em movimento;
+  - OS ALVOS (vermelho): o círculo que precisa ser atingido;
+  - O BRINQUEDO (amarelo tracejado): a caixa de coleta.
 Um ponto cheio no centro de cada porta marca onde o personagem NASCE ao chegar
 por ela.
 
@@ -46,12 +48,38 @@ as duas cópias sairiam de sincronia na primeira vez que você ajustasse uma. Co
 dado da rua, a cinemática herda o fundo, a escala e as sobreposições de graça.
 
 --------------------------------------------------------------------------
+A LIÇÃO DE TIRO: BRINQUEDO E ALVOS
+--------------------------------------------------------------------------
+O tutorial ensina a atirar em DUAS ETAPAS, e a segunda depende da primeira.
+
+  ETAPA 1 — O QUARTO: "pickups" tem um brinquedo ao lado da cama. Encostar
+  nele equipa a arma (não há inventário: é um booleano). A porta de ida do
+  quarto tem "requires_weapon": True, então sair sem pegar não é possível.
+
+  ETAPA 2 — O CORREDOR: "targets" tem quatro alvos na parede. Clicar dispara,
+  o mouse mira. A porta de ida do corredor tem "requires_targets": True, então
+  ela só abre com os quatro acertados.
+
+POR QUE ENCADEAR EM VEZ DE DEIXAR LIVRE
+Uma lição opcional é uma lição que a maioria pula — e o corredor é justamente
+o lugar onde o jogador aprende a mirar com o mouse antes de enfrentar inimigos
+que atiram de volta. Encadear garante que ele chegue ao combate sabendo
+clicar.
+
+O RISCO É O BLOQUEIO, e ele é tratado em três frentes:
+  1. a lição inteira sai com UMA chave: settings.TUTORIAL_COMBAT_REQUIRED =
+     False libera as duas portas de uma vez;
+  2. os alvos são estáticos e não revidam — não há como falhar, só demorar;
+  3. o brinquedo fica a poucos passos do spawn do quarto.
+
+As flags ficam na PORTA, e não na cena, porque é a porta que está sendo
+trancada. Uma cena com duas portas de ida poderia exigir coisas diferentes.
+
+--------------------------------------------------------------------------
 A PORTA QUE NÃO TEM DESTINO
 --------------------------------------------------------------------------
 A porta de ida da rua é declarada assim:
-
     {"rect": ..., "ending": True, "hint": "pegar o ônibus"}
-
 `"ending": True` significa "não troque de cena: comece a cinemática". O `target`
 é omitido de propósito — não existe cena de destino. É a ÚNICA porta da fase sem
 `target`, e é isso que a distingue das demais.
@@ -99,7 +127,6 @@ Nenhuma sobreposição bloqueia passagem. Quem bloqueia é `obstacles` ou `circl
 A CINEMÁTICA ("ending")
 --------------------------------------------------------------------------
 Configuração na cena da rua:
-
     images    os quadros, na ordem de exibição (onibus_1..4)
     center    centro da animação na tela
     topleft   alternativa a center
@@ -121,15 +148,19 @@ CADA CENA TEM
   obstacles   retângulos que bloqueiam (podem ficar vazios)
   circles     círculos que bloqueiam: (centro_x, centro_y, RAIO)
   overlays    arte desenhada POR CIMA do personagem (pode ficar vazia)
+  pickups     itens coletáveis: rect + id + weapon + images + hint
+  targets     alvos de tiro: center + radius
   ending      SÓ na rua: configuração da cinemática final
   narration   linhas de texto do rodapé
   doors       portas, em ordem. CADA PORTA TEM:
-                rect    retângulo da soleira
-                target  índice da cena de destino (omitido na porta final)
-                ending  True na porta que inicia a cinemática
-                hint    texto da dica
-                spawn   reserva de posição na cena de destino
-                back    True na porta de volta (só muda a COR no F1)
+                rect               retângulo da soleira
+                target             índice da cena de destino (omitido na final)
+                ending             True na porta que inicia a cinemática
+                requires_weapon    True: só passa com a arma na mão
+                requires_targets   True: só passa com todos os alvos acertados
+                hint               texto da dica
+                spawn              reserva de posição na cena de destino
+                back               True na porta de volta (só muda a COR no F1)
 """
 
 import pygame
@@ -151,6 +182,17 @@ def _c(x, y, radius):
     return (x, y, radius)
 
 
+def _target(x, y, radius=None):
+    """Atalho para um alvo de tiro.
+
+    `radius` omitido usa TUTORIAL_TARGET_RADIUS. Alvo maior é mais fácil de
+    acertar, então o raio é a dificuldade da lição.
+    """
+    if radius is None:
+        radius = getattr(settings, "TUTORIAL_TARGET_RADIUS", 22)
+    return {"center": (x, y), "radius": radius}
+
+
 def build_scenes():
     """Devolve a lista das cinco cenas, na ordem do percurso.
 
@@ -165,6 +207,10 @@ def build_scenes():
         # SEM PORTA DE VOLTA: é a primeira cena da fase, não há para onde
         # retornar. Todas as medidas abaixo estão calibradas na arte e não
         # devem ser alteradas sem conferir o F1.
+        #
+        # O BRINQUEDO fica logo ABAIXO da cama (cama = _r(652, 300, 64, 55)),
+        # na altura do travesseiro, e fora de qualquer obstáculo. A 130 px do
+        # spawn (640, 500): perto o bastante para o jogador tropeçar nele.
         # ------------------------------------------------------------------
         {
             "key": "quarto",
@@ -185,22 +231,45 @@ def build_scenes():
             ),
             "circles": (),
             "overlays": (),
+            "pickups": (
+                {
+                    "rect": _r(646, 356, 36, 28),
+                    "id": "brinquedo",
+                    "weapon": True,
+                    "hint": "pegar o brinquedo",
+                    "images": ("brinquedo.png", "tutorial_brinquedo.png"),
+                },
+            ),
+            "targets": (),
             "narration": (
                 "O despertador toca. É dia de prova.",
-                "Atravesse o quarto e saia pela porta.",
+                "Há um brinquedo ao lado da cama. Pegue antes de sair.",
             ),
             "doors": (
                 # IDA — a primeira porta é SEMPRE a de ida (doors[0] alimenta a
                 # dica do rodapé).
+                #
+                # requires_weapon: sem o brinquedo, a porta não abre. É o que
+                # garante que ninguém chegue ao corredor sem arma.
                 {
                     "rect": _r(400, 326, 30, 150),
                     "target": 1,
+                    "requires_weapon": True,
                     "hint": "descer para o corredor",
                 },
             ),
         },
         # ------------------------------------------------------------------
         # 1. CORREDOR
+        #
+        # QUATRO ALVOS na faixa de cima da área caminhável (y ≈ 338-348), que
+        # é a "parede" do corredor. Ficam ACIMA da linha por onde o jogador
+        # anda (spawn em y 450), então nunca parecem obstáculo no caminho.
+        #
+        # A ordem é da direita para a esquerda: o jogador entra pela direita
+        # (porta de volta em x 1130) e caminha na direção da escada (x 140).
+        # O primeiro alvo já aparece a 100 px da entrada — a lição começa na
+        # hora em que ele pisa no corredor.
         # ------------------------------------------------------------------
         {
             "key": "corredor",
@@ -217,14 +286,25 @@ def build_scenes():
             "obstacles": (),
             "circles": (),
             "overlays": (),
+            "pickups": (),
+            "targets": (
+                _target(1030, 342),
+                _target(860, 336),
+                _target(690, 346),
+                _target(520, 338),
+            ),
             "narration": (
                 "O corredor está escuro. A casa ainda dorme.",
+                "Alvos na parede: clique para atirar. Acerte todos.",
             ),
             "doors": (
                 # IDA
+                #
+                # requires_targets: só abre com os quatro alvos acertados.
                 {
                     "rect": _r(140, 400, 90, 100),
                     "target": 2,
+                    "requires_targets": True,
                     "hint": "descer a escada",
                 },
                 # VOLTA — na borda direita, onde fica a soleira na arte. O spawn
@@ -257,6 +337,8 @@ def build_scenes():
             "obstacles": (),
             "circles": (),
             "overlays": (),
+            "pickups": (),
+            "targets": (),
             "narration": (
                 "Degrau por degrau. Não corra: a mochila pesa.",
             ),
@@ -298,6 +380,8 @@ def build_scenes():
             ),
             "circles": (),
             "overlays": (),
+            "pickups": (),
+            "targets": (),
             "narration": (
                 "A cozinha cheira a café. Ninguém acordou para se despedir.",
             ),
@@ -329,17 +413,12 @@ def build_scenes():
         # TRÊS SOBREPOSIÇÕES, todas POR CIMA do personagem:
         #   telhado  — cobre a parte de cima da rua;
         #   copa     — cobre o tronco da árvore (a colisão do tronco está em
-        #              `obstacles`, não aqui);
+        #              `circles` / `obstacles`, não aqui);
         #   onibus   — o ônibus parado, no ponto onde se embarca.
         #
         # O ÔNIBUS PARADO usa "hide_on_ending": quando a cinemática começa, ele
         # é escondido e a animação assume o mesmo lugar. Sem isso apareceriam
         # dois ônibus sobrepostos.
-        #
-        # A CINEMÁTICA ("ending") usa os quatro quadros onibus_1..4 ciclando
-        # por 10 s, centrados no mesmo ponto do ônibus parado. `drift_x` em 0
-        # mantém o ônibus no lugar; ponha um valor positivo (ex.: 140.0) para
-        # ele atravessar a tela para a direita enquanto parte.
         #
         # A PORTA DE IDA NÃO TEM "target": ela tem "ending": True. É o que faz
         # a fase entrar na cinemática em vez de trocar de sala.
@@ -376,8 +455,7 @@ def build_scenes():
                 _r(765, 376, 237, 190),
                 _r(772, 210, 230, 165),
                 _r(652, 421, 33, 25),
-
-                _r(280, 55, 183, 600)
+                _r(280, 55, 183, 600),
             ),
             "circles": (
                 _c(668, 423, 16.5),
@@ -411,6 +489,8 @@ def build_scenes():
                     "hide_on_ending": True,
                 },
             ),
+            "pickups": (),
+            "targets": (),
             # ------------------------------------------------------------------
             # CINEMÁTICA FINAL — o ônibus partindo
             # ------------------------------------------------------------------
