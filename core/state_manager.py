@@ -30,6 +30,31 @@ FLUXO COMPLETO
     GAME_WON --"Menu"--> TITLE
 
 --------------------------------------------------------------------------
+O ZOOM INICIAL DA RUN
+--------------------------------------------------------------------------
+Toda run começa aproximada no fator settings.CAMERA_START_ZOOM.
+
+ONDE É APLICADO, E POR QUE ALI
+No fim de `PlayingState.reset_run()`, logo depois de a Camera() nascer. Este
+é o único instante em que a câmera está em 1.0 e nada foi desenhado ainda.
+Aplicado mais tarde, o primeiro frame sairia no enquadramento nativo e a
+aproximação apareceria como um salto.
+
+FICA EM reset_run, E NÃO NO __init__, PORQUE
+o PlayingState é instanciado UMA vez, no StateManager.__init__. Se o zoom
+fosse aplicado lá, valeria para a primeira run e não para as seguintes — e
+depois de um game over, reiniciar voltaria ao enquadramento nativo.
+
+APLICADO ANTES DA CINEMÁTICA
+`MenuState._start_game()` cria o mundo pela `reset_run()` e só então liga a
+COMETA_INTRO. Como o zoom é aplicado dentro de `reset_run()`, o dissolve já
+revela o jogo ampliado desde o primeiro frame.
+
+EFEITO NO DESENHO: a câmera é a fonte única da conversão. `screen_to_world()`
+conhece o fator, o buffer de `begin_frame()` tem o tamanho visível, e o HUD é
+desenhado depois do `end_frame()` — nada mais precisa de ajuste.
+
+--------------------------------------------------------------------------
 A CINEMÁTICA DE ENTRADA: O COMETA
 --------------------------------------------------------------------------
 Confirmar o personagem não leva direto à run. Leva à COMETA_INTRO, que roda a
@@ -119,8 +144,8 @@ StateManager.live_reload() recarrega os módulos de dados e delega ao estado
 atual. Só o TutorialState tem trabalho extra: reconstruir as cenas sem perder a
 posição do personagem.
 
-Efeito colateral útil: mudar FINAL_WAVE, os multiplicadores do chefe ou o FPS
-do cometa em balance/settings e apertar F4 muda na hora.
+Efeito colateral útil: mudar FINAL_WAVE, os multiplicadores do chefe, o FPS do
+cometa ou CAMERA_START_ZOOM em balance/settings e apertar F4 muda na hora.
 
 ZOOM (CTRL + roda do mouse)
 O tratador do MOUSEWHEEL vive em PlayingState e só age com CTRL pressionado. O
@@ -254,6 +279,13 @@ _LOCK_NOTICE_SECONDS = 2.8
 # Intensidade do tremor quando o chefe final entra em cena.
 _BOSS_ARRIVAL_SHAKE_MULT = 3.0
 
+# Nomes de atributo tentados ao aplicar o zoom inicial. A ordem é a
+# preferência: o primeiro que a câmera tiver vence.
+_ZOOM_ATTRIBUTES = ("zoom", "_zoom", "zoom_factor", "_zoom_factor")
+
+# Teto de passos do zoom_in() quando só existe o caminho por incremento.
+_ZOOM_MAX_STEPS = 40
+
 # Cache da checagem de assinatura de menus.draw_menu. None = não checado.
 _DRAW_MENU_LOCKS_SUPPORTED = None
 
@@ -285,6 +317,84 @@ def _draw_menu_accepts_locks():
         else:
             _DRAW_MENU_LOCKS_SUPPORTED = "unlocked" in params
     return _DRAW_MENU_LOCKS_SUPPORTED
+
+
+def _start_zoom_target():
+    """Fator de zoom inicial pedido em settings, com piso em 1.0.
+
+    O piso existe porque esta câmera não tem "afastar" além do nativo: 1.0 é
+    o enquadramento de 1280x720, e valores menores mostrariam além do mapa.
+    """
+    try:
+        target = float(getattr(settings, "CAMERA_START_ZOOM", 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+    return max(1.0, target)
+
+
+def _apply_zoom(camera, target):
+    """Aproxima `camera` até `target`. Devolve True quando conseguiu.
+
+    TRÊS CAMINHOS, nesta ordem, porque este arquivo não pode depender do nome
+    interno que world/camera.py usa:
+
+      1. `set_zoom(valor)` — ajuste direto, se a câmera oferecer;
+      2. atributo `zoom` / `_zoom` / `zoom_factor` / `_zoom_factor` — se o
+         fator é um campo simples, basta escrever nele;
+      3. `zoom_in()` em laço, confirmando pelo atributo legível — se o zoom só
+         existe como passo. O teto de passos evita laço infinito num
+         incremento que não muda nada.
+
+    Falhar aqui NÃO impede a run: em qualquer erro, o jogo começa no
+    enquadramento nativo, que é o comportamento anterior.
+    """
+    if camera is None:
+        return False
+
+    if abs(target - 1.0) <= 1e-6:
+        return True
+
+    # 1. Ajuste direto.
+    setter = getattr(camera, "set_zoom", None)
+    if callable(setter):
+        try:
+            setter(target)
+            return True
+        except Exception:
+            pass
+
+    # 2. Atributo simples.
+    for attribute in _ZOOM_ATTRIBUTES:
+        if not hasattr(camera, attribute):
+            continue
+        try:
+            setattr(camera, attribute, target)
+            return True
+        except Exception:
+            continue
+
+    # 3. Passos, com confirmação pelo atributo.
+    stepper = getattr(camera, "zoom_in", None)
+    current = None
+    for attribute in _ZOOM_ATTRIBUTES:
+        value = getattr(camera, attribute, None)
+        if isinstance(value, (int, float)):
+            current = attribute
+            break
+
+    if callable(stepper) and current is not None:
+        for _ in range(_ZOOM_MAX_STEPS):
+            value = getattr(camera, current, 1.0)
+            if float(value) >= target - 1e-6:
+                return True
+            before = float(value)
+            stepper()
+            if float(getattr(camera, current, before)) <= before:
+                # O incremento não muda mais nada: já está no máximo.
+                return True
+        return True
+
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -716,6 +826,9 @@ class MenuState(State):
         O PlayingState não é atualizado nesse intervalo: update é do estado
         atual, e o atual é a COMETA_INTRO. O mundo fica parado no estado
         inicial — que é exatamente o que se quer revelar.
+
+        O ZOOM INICIAL é aplicado dentro de `reset_run()`, então o dissolve já
+        revela o jogo ampliado.
         """
         character = self.manager.selected_character
 
@@ -941,12 +1054,40 @@ class PlayingState(State):
         # não interferir nesta.
         self.final_boss = final_boss.FinalBossEncounter()
 
-        # O zoom NÃO é reaplicado aqui: a Camera() nasce em 1.0, e cada run
-        # começa no enquadramento nativo.
+        # O ZOOM INICIAL entra AQUI, logo depois de a câmera nascer: é o único
+        # instante em que ela está em 1.0 e nada foi desenhado ainda. Aplicado
+        # depois, o primeiro frame sairia no enquadramento nativo e a
+        # aproximação apareceria como um salto.
+        #
+        # Fica em reset_run, e não no __init__, porque cada run precisa do
+        # mesmo tratamento: reiniciar depois de um game over também começa
+        # aproximado.
+        self._apply_start_zoom()
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+    def _apply_start_zoom(self):
+        """Aplica settings.CAMERA_START_ZOOM à câmera recém-criada.
+
+        Falhar aqui NÃO impede a run: em qualquer erro, o jogo começa no
+        enquadramento nativo, que é o comportamento anterior.
+        """
+        target = _start_zoom_target()
+
+        if abs(target - 1.0) <= 1e-6:
+            return
+
+        if _apply_zoom(self.camera, target):
+            return
+
+        # Nenhum caminho funcionou. O aviso diz o que fazer, e a run segue.
+        print(
+            "[camera] nao foi possivel aplicar CAMERA_START_ZOOM: "
+            "world/camera.py nao expoe 'set_zoom' nem um atributo de zoom. "
+            "Me mande o arquivo para eu ajustar o nome certo."
+        )
+
     def _is_near(self, point, radius):
         distance = math.hypot(
             self.player.position[0] - point[0], self.player.position[1] - point[1]
@@ -1908,8 +2049,8 @@ class StateManager:
         módulos de dados — o que já atualiza settings e balance para qualquer
         estado, porque o projeto acessa tudo como `settings.X` e `balance.X`.
 
-        Efeito colateral útil: mudar COMETA_FPS, COMETA_HOLD_SECONDS ou
-        FINAL_WAVE e apertar F4 muda na hora.
+        Efeito colateral útil: mudar COMETA_FPS, COMETA_HOLD_SECONDS,
+        FINAL_WAVE ou CAMERA_START_ZOOM e apertar F4 muda na hora.
         """
         handler = getattr(self.state, "live_reload", None)
         if callable(handler):

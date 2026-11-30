@@ -587,11 +587,21 @@ ZOOM_MIN = 1.0
 ZOOM_MAX = 3.0
 ZOOM_STEP = 0.25
 
+
+# --- ZOOM INICIAL DA RUN -------------------------------------------------
+# Fator com que TODA run começa. Não é o zoom máximo, é o inicial.
+#   1.0  = enquadramento nativo (1280x720 visíveis)
+#   1.5  = um terço a mais de aproximação
+#   2.0  = metade da área visível (640x360)
+# O jogador continua podendo mudar com CTRL + roda; isto define só o ponto
+# de partida, e é reaplicado a cada run nova.
+CAMERA_START_ZOOM = 3
+
 # ---------------------------------------------------------------------------
 # Jogador (sprites, placeholder e posição inicial)
 # ---------------------------------------------------------------------------
 PLAYER_START_OFFSET_Y = 96
-PLAYER_START_POS = (1290, 650)
+PLAYER_START_POS = (1280, 690)
 
 PLAYER_BLINK_FRAME_SECONDS = 0.12
 
