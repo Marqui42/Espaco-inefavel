@@ -23,7 +23,17 @@
       "kills_total": 4036,
       "time_total": 3392.4680000007756
     },
-    null,
+    {
+      "slot": 2,
+      "character": "caleb",
+      "tutorial_seen": true,
+      "created_at": "2026-12-01T08:38:41",
+      "updated_at": "2026-12-01T08:39:30",
+      "best_wave": 0,
+      "runs": 0,
+      "kills_total": 0,
+      "time_total": 0.0
+    },
     null,
     null,
     null
