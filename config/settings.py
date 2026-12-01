@@ -1021,3 +1021,50 @@ COMETA_FADE_IN_SECONDS = 0.20
 #   "cover"   preenche a tela, cortando o excedente
 #   "stretch" estica para 1280x720, distorce
 COMETA_FILL_MODE = "strech"
+
+
+
+# --- ARTE DO PAINEL DA BANCADA DE ENGENHARIA ----------------------------
+BENCH_ENGINE_PANEL_IMAGE = "bancada_menu.png"
+BENCH_ENGINE_PANEL_HEIGHT = 620
+
+# --- GEOMETRIA VERTICAL DAS 8 LINHAS ------------------------------------
+# Onde a linha 1 começa (e a altura da faixa "Bancada") e onde a linha 8
+# termina, ambos como fração da altura do painel.
+BENCH_ENGINE_BODY_TOP_RATIO = 0.235
+BENCH_ENGINE_BODY_BOTTOM_RATIO = 0.975
+
+# ESPAÇO ENTRE AS LINHAS, em px na escala final. A arte tem uma faixa clara
+# separando cada linha; sem descontar esse espaço, a divisão "altura ÷ 8"
+# acumula erro e o texto desce a cada linha.
+#   0 = linhas coladas (divisão simples)
+#   3 = padrão, cobre a faixa fina da arte
+#   6 = se as linhas da arte tiverem separação mais larga
+BENCH_ENGINE_ROW_GAP_PX =10
+
+# MARGENS HORIZONTAIS da faixa de cada linha, em px. Recuam o destaque e o
+# clique das bordas do painel. Todos os ratios abaixo são medidos a partir
+# da faixa já recuada, então mexer aqui move o texto junto.
+BENCH_ENGINE_ROW_INSET_LEFT_PX = 20
+BENCH_ENGINE_ROW_INSET_RIGHT_PX = 19
+
+# --- HORIZONTAL: BARRA CIANO (nome + custo) ------------------------------
+BENCH_ENGINE_TEXT_LEFT_RATIO = 0.095
+BENCH_ENGINE_TEXT_RIGHT_RATIO = 0.822
+BENCH_ENGINE_COST_RATIO = 0.34
+
+# --- HORIZONTAL: COLUNA ESTREITA DA DIREITA (status) ---------------------
+BENCH_ENGINE_STATUS_LEFT_RATIO = 0.850
+BENCH_ENGINE_STATUS_RIGHT_RATIO = 0.985
+
+# --- RESPIRO DOS TEXTOS, em px -------------------------------------------
+BENCH_ENGINE_LABEL_INSET_PX = 4
+BENCH_ENGINE_COST_INSET_PX = 4
+BENCH_ENGINE_NUMBER_INSET_PX = 3
+BENCH_ENGINE_FRAGMENTS_INSET_PX = 12
+
+# --- CALIBRAGEM ---------------------------------------------------------
+# True desenha as zonas por cima da arte:
+#   magenta = faixa da linha   ciano = zona do nome
+#   amarelo = zona do custo    verde = zona do status
+BENCH_ENGINE_DEBUG_GRID = False
